@@ -337,9 +337,52 @@ def eval_loss(model, pairs, bos, sep, eos, max_len, bs, device, rng) -> float:
     return tot / max(1, n)
 
 
+def load_prebuilt_corpus(corpus_dir: Path, max_stage_a: int, max_sft: int, seed: int):
+    rng = random.Random(seed)
+    stage_a: List[str] = []
+    with gzip.open(corpus_dir / "stage_a_prose.txt.gz", "rt", encoding="utf-8") as f:
+        for ln in f:
+            s = ln.strip()
+            if s:
+                stage_a.append(s)
+    if max_stage_a > 0 and len(stage_a) > max_stage_a:
+        stage_a = stage_a[:max_stage_a]
+
+    task_counts: Dict[str, int] = {}
+    train_rows: List[Tuple[str, str]] = []
+    with gzip.open(corpus_dir / "stage_b_sft_train.jsonl.gz", "rt", encoding="utf-8") as f:
+        for ln in f:
+            r = json.loads(ln)
+            t = r.get("task", "unknown")
+            task_counts[t] = task_counts.get(t, 0) + 1
+            train_rows.append((r["src"], r["tgt"]))
+    if max_sft > 0 and len(train_rows) > max_sft:
+        rng.shuffle(train_rows)
+        train_rows = train_rows[:max_sft]
+
+    val_rows: List[Tuple[str, str]] = []
+    with gzip.open(corpus_dir / "stage_b_sft_valid.jsonl.gz", "rt", encoding="utf-8") as f:
+        for ln in f:
+            r = json.loads(ln)
+            val_rows.append((r["src"], r["tgt"]))
+
+    stats = {
+        "prebuilt_corpus_dir": str(corpus_dir),
+        "stage_a_total": len(stage_a),
+        "stage_b_train": len(train_rows),
+        "stage_b_val": len(val_rows),
+        "stage_b_tasks_raw": task_counts,
+        "rc_hard_abstain_rows": 0,
+        "rc_qa_rows": 0,
+    }
+    return stage_a, train_rows, val_rows, stats
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hcb", type=str, default="checkpoints/v2_hippo_512_grad_v3/hippo_512d.hcb")
+    ap.add_argument("--corpus-dir", type=str, default="", help="Optional prebuilt pure-human corpus directory")
+    ap.add_argument("--max-sft", type=int, default=100000)
     ap.add_argument("--out-dir", type=str, default="checkpoints/exp_pure_writer_512d_8l")
     ap.add_argument("--n-layers", type=int, default=8)
     ap.add_argument("--d-model", type=int, default=512)
@@ -379,10 +422,16 @@ def main():
         print(f"[WARN] vocab_size={vocab_size} (base_size={base_size})")
     print(f"Vocab={vocab_size} (BOS={bos_id}, SEP={sep_id}, EOS={eos_id}) | Device={device}")
 
-    print("Building pure-writing corpus (0 rc_hard_abstain, 0 rc_qa)...")
-    stage_a_txt, sft_train_txt, sft_val_txt, stats = build_pure_writing_data(
-        root, char2id, max_stage_a=args.max_stage_a, seed=args.seed
-    )
+    if args.corpus_dir:
+        print(f"Loading prebuilt pure-human corpus from {args.corpus_dir} ...")
+        stage_a_txt, sft_train_txt, sft_val_txt, stats = load_prebuilt_corpus(
+            Path(args.corpus_dir), args.max_stage_a, args.max_sft, args.seed
+        )
+    else:
+        print("Building pure-writing corpus (0 rc_hard_abstain, 0 rc_qa)...")
+        stage_a_txt, sft_train_txt, sft_val_txt, stats = build_pure_writing_data(
+            root, char2id, max_stage_a=args.max_stage_a, seed=args.seed
+        )
     print(json.dumps(stats, ensure_ascii=False, indent=2))
 
     # Pre-tokenize
