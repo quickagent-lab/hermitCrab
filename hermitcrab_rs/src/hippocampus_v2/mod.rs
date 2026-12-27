@@ -11,6 +11,7 @@
 
 pub mod bert512;
 pub mod bootstrap_seg;
+pub mod clause_hippo_256;
 pub mod encoder;
 pub mod episodic;
 pub mod function_gate;
@@ -18,6 +19,7 @@ pub mod math_hippo;
 pub mod math_kernel;
 pub mod nli_cross;
 pub mod realizer;
+pub mod vision_hippo;
 
 use bootstrap_seg::{is_boundary_punct, BootstrapSegConfig, UnsupervisedBootstrapper};
 use encoder::{BertHippocampusEncoder, EncoderConfig, Rng, SwapScoreOutput, D_MODEL};

@@ -876,6 +876,37 @@ impl Hippocampus512 {
         self.memorize_new_sentence_inner(sentence, true)
     }
 
+    /// Read-only `0-bit` surface key encoding (`surf_wk`) for a single short clause/sentence.
+    /// Used by `memory_engine` to index per-clause fuzzy keys into SQLite without mutating weights.
+    pub fn encode_clause_surface_key(&self, sentence: &str) -> Vec<f32> {
+        let trimmed = sentence.trim();
+        let chars: Vec<char> = trimmed.chars().collect();
+        if chars.is_empty() {
+            return vec![0.0f32; self.surf_dim];
+        }
+        let hidden = self.encode_chars_private(&chars);
+        let (tokens, _) = self.decode_from_hidden(&chars, &hidden);
+        let spans = tokens_to_spans(&tokens);
+        let roles = self.classify_roles_from_hidden(&chars, &hidden, &tokens, &spans);
+        let sig = self.pool_surface_private(&hidden, &tokens, &spans, &roles);
+        self.project_surface(&self.surf_wk, &sig)
+    }
+
+    /// Read-only `0-bit` surface query encoding (`surf_wq`) matching `encode_clause_surface_key`.
+    pub fn encode_clause_surface_query(&self, query: &str) -> Vec<f32> {
+        let trimmed = query.trim();
+        let chars: Vec<char> = trimmed.chars().collect();
+        if chars.is_empty() {
+            return vec![0.0f32; self.surf_dim];
+        }
+        let hidden = self.encode_chars_private(&chars);
+        let (tokens, _) = self.decode_from_hidden(&chars, &hidden);
+        let spans = tokens_to_spans(&tokens);
+        let roles = self.classify_roles_from_hidden(&chars, &hidden, &tokens, &spans);
+        let sig = self.pool_surface_private(&hidden, &tokens, &spans, &roles);
+        self.project_surface(&self.surf_wq, &sig)
+    }
+
     /// Memorize a verbatim Vector-RAG knowledge entry with its source label (`0-bit` backbone untouched).
     pub fn memorize_rag_entry(&mut self, source_label: &str, raw_text: &str) -> usize {
         let id = self.memorize_new_sentence_inner(raw_text, true);

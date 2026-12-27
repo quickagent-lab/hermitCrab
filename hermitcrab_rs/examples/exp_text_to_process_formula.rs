@@ -290,10 +290,11 @@ fn main() {
     println!("  基座: v4_1b_reasoner (0-bit frozen) · ZERO 手工填槽 · ZERO 写死词表");
     println!("================================================================================");
 
-    let ckpt = V2FormalCheckpoint::load_from_file(Path::new(
-        "checkpoints/v2_ab_exp/run_v2_40k_v4_1b_reasoner/v2_formal_full.hcv2",
-    ))
-    .expect("load v4_1b_reasoner");
+    let ckpt_path = std::env::var("HCV2_CKPT").unwrap_or_else(|_| {
+        "checkpoints/v2_ab_exp/run_v2_40k_v4_1b_reasoner/v2_formal_full.hcv2".to_string()
+    });
+    let ckpt = V2FormalCheckpoint::load_from_file(Path::new(&ckpt_path))
+        .unwrap_or_else(|e| panic!("load {}: {}", ckpt_path, e));
     let mut eng = HermitCrabV2::from_checkpoint(ckpt);
     eng.load_hippo_512(Path::new("checkpoints/v2_hippo_512_grad_v3/hippo_512d.hcb"))
         .expect("load hcb5");

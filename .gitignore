@@ -22,6 +22,18 @@ data/china_textbook/
 *.ckpt
 *.hcv2
 checkpoints/
+.codex-workspace-mcp/
+data/faithful_mouth/
+data/hippo1_distill/
+data/qwen4_commonsense_r1/train_commonsense.jsonl
+data/qwen4_commonsense_r1/flywheel_hard_r2.jsonl
+data/qwen4_commonsense_r1/hard_errors_r1.jsonl
+data/qwen4_commonsense_r2/
+data/qwen4_commonsense_r3/
+data/real_sessions_corpus/
+data/real_sessions_distilled/*.jsonl
+data/reasoning_distill/
+data/reasoning_distill_v2/
 
 # Generated logs and visualizations
 *.log
