@@ -417,6 +417,636 @@
       "source_port": "",
       "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
       "target_port": ""
+    },
+    {
+      "id": "rel-8162ab8c",
+      "invariant": null,
+      "label": "HCV1 视觉编码器与 HCE1 文本 clause 编码器是并行底座，分别处理图像与文本，能力与性能口径不可混用",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3706,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 26,
+          "updated_at": "2026-12-27T05:14:26.840535700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_hippo.VisionHippoV3",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippocampus_v2.ClauseHippo256",
+      "target_port": ""
+    },
+    {
+      "id": "rel-45779b3f",
+      "invariant": null,
+      "label": "提案把视觉控件编码结果对齐到冻结的 HCE1 文本球面表示，使视觉控件向量与文本意图向量可在同一球面做点积匹配",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3706,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 26,
+          "updated_at": "2026-12-27T05:14:26.840538800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippocampus_v2.ClauseHippo256",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6e38325b",
+      "invariant": null,
+      "label": "提案以 HCV1 v4 取代 v3 的 256×256 合成界面基线，改用控件局部高清切片为主的真实截图蒸馏",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3706,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 26,
+          "updated_at": "2026-12-27T05:14:26.840540500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.vision_hippo.VisionHippoV3",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0ff8b599",
+      "invariant": null,
+      "label": "第 1 步采图产出 raw_capture/manifest.json 与像素级控件框，第 2 步读同一 manifest 生成 SoM 图、原分辨率控件切片与蒸馏标注，两步按 manifest 契约衔接",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4026,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 27,
+          "updated_at": "2026-12-27T05:21:59.526015+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_som_pipeline.RealDesktopSomCapture",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.vision_som_pipeline.Qwen4VisionSomDistiller",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8304eb4c",
+      "invariant": null,
+      "label": "落地提案的 SoM 自动标注步骤，产出 HCV1 v4 训练用原分辨率控件切片与口语意图；编码器训练与整窗定位仍属提案",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4026,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 27,
+          "updated_at": "2026-12-27T05:21:59.526018600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_som_pipeline.Qwen4VisionSomDistiller",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-198c5389",
+      "invariant": null,
+      "label": "落地提案的真实桌面采图步骤，blind_unseen 预设与训练预设严格分离，对应提案要求的冻结视觉盲测集",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4026,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 27,
+          "updated_at": "2026-12-27T05:21:59.526020200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_som_pipeline.RealDesktopSomCapture",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-35b64446",
+      "invariant": null,
+      "label": "训练脚本 export_hcw1 写出的 .hcw1 由 Rust 端 WidgetVisionEncoder::load_hcw1 加载，ref_parity.json 是两端位级比对的契约",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180291100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw1_trainer.Hcw1Trainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6c4ce3e2",
+      "invariant": null,
+      "label": "HCW1 训练器只读复用冻结 HCE1 v7 权重（该训练脚本的产物）把控件意图编成 128D 目标向量，不修改 HCE1",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180293400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw1_trainer.Hcw1Trainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-74427753",
+      "invariant": null,
+      "label": "提案里的 HCV1 v4 控件切片编码器训练已由该脚本落地（内部验证集选优、盲测零偷看、反色压力测试）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180294500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1_trainer.Hcw1Trainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8effb947",
+      "invariant": null,
+      "label": "提案的本地视觉编码器推理侧已由 HCW1 WidgetVisionEncoder 落地（加载权重、同屏点积接地、0-bit 冻结校验）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180295200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8c2c2988",
+      "invariant": null,
+      "label": "蒸馏产出的 distilled_widgets.jsonl（crop_image、crop_bbox、intents）是 HCW1 训练脚本的直接输入",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180295900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_som_pipeline.Qwen4VisionSomDistiller",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1_trainer.Hcw1Trainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-901743ec",
+      "invariant": null,
+      "label": "--verify-hcw1 入口加载 HCW1 权重并按 ref_parity.json 做位级误差与延迟验收",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180296500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.memory_engine.EnginePool",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-56fe0092",
+      "invariant": null,
+      "label": "HCV1 v3（整屏）与 HCW1（局部控件切片）同处 vision_hippo.rs，但权重格式与能力口径不可混用",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4387,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 28,
+          "updated_at": "2026-12-27T05:37:48.180297+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.vision_hippo.VisionHippoV3",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-94f6b467",
+      "invariant": null,
+      "label": "HCW1 v5 脚本直接 import v4 训练器的 WidgetVisionEncoder、letterbox_crop、augment_pil、evaluate_screens、export_hcw1、quantize_model_fp16_inplace 与 map_state，模型几何、枚举与 ref_parity.json 契约与 v4 一致",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4607,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 29,
+          "updated_at": "2026-12-27T05:55:35.185911600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw1_pretrainer.Hcw1V5Pretrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1_trainer.Hcw1Trainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-4fe4f08d",
+      "invariant": null,
+      "label": "只读复用冻结 HCE1 v7 权重（该训练脚本的产物）把合成短语与真图意图编成 128D 目标向量，不修改 HCE1",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4607,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 29,
+          "updated_at": "2026-12-27T05:55:35.185914700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw1_pretrainer.Hcw1V5Pretrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-1187a822",
+      "invariant": null,
+      "label": "提案里的多字体认字预训练已由该两阶段脚本落地（合成短语认字预训练 + 真图混合精调）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4607,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 29,
+          "updated_at": "2026-12-27T05:55:35.185915800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1_pretrainer.Hcw1V5Pretrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5fa0d645",
+      "invariant": null,
+      "label": "导出的 FP16 .hcw1 与 ref_parity.json 由 Rust WidgetVisionEncoder::load_hcw1 加载并做 0-bit 位级验收",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4607,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 29,
+          "updated_at": "2026-12-27T05:55:35.185916700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw1_pretrainer.Hcw1V5Pretrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-d1362b13",
+      "invariant": null,
+      "label": "HCOM1 算子大脑经 attach_hcom1_reasoner 挂载到记忆引擎并以只读方式共享权重，挂载后 recall 产出 operator_judgment。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 634,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 4,
+          "updated_at": "2026-12-27T06:02:36.077097900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-7bfb0289",
+      "invariant": null,
+      "label": "README 的数学剖析对应 v2/projector_logic.rs 实现，改动投影参数化实现时需同步更新 README 对应章节。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 634,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 4,
+          "updated_at": "2026-12-27T06:02:36.077100700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.v2_projector.ProjectorLogic",
+      "source_port": "",
+      "target_entity": "js:docs.hermitcrab.ReadmeMathPaper",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6bad9056",
+      "invariant": null,
+      "label": "HCOM1 算子大脑的单一共享 64D（8×8）工作空间就是本分层中『长期留小』的标准货币一档",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 796,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 6,
+          "updated_at": "2026-12-27T06:05:51.825011500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3d34807f",
+      "invariant": null,
+      "label": "8×8 投影矩阵秩上限为 8，正交概念集合受此限制，超出时靠 64×64 外层块并联或临时 (8K)×(8K) 草稿板扩容后再结晶回 8×8",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 796,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 6,
+          "updated_at": "2026-12-27T06:05:51.825014100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.v2_projector.ProjectorLogic",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f22aa05c",
+      "invariant": null,
+      "label": "HCW2 与 HCW1 同处 vision_hippo.rs 但为不同权重格式：HCW1 是 stride=4×4 的控件切片编码器，HCW2 改用三级 stride=2 卷积保笔画并加 CTC 认字头输出 seen_text，两套 magic 与头布局不可互读",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338300700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1.Hcw1WidgetEncoder",
+      "target_port": ""
+    },
+    {
+      "id": "rel-30699639",
+      "invariant": null,
+      "label": "该训练脚本导出 .hcw2 与 ref_parity.json，由 Rust 侧 HCW2VisionOrgan::load_hcw2 / encode_widget_rgb 与 --verify-hcw2 做 0-bit 与位级一致验收",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338303300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_trainer.Hcw2OcrTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-b03372b7",
+      "invariant": null,
+      "label": "复用其 collect_literacy_phrases / discover_fonts / norm_key 语料与 blind_unseen OCR 文本黑名单隔离做法",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338304+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_trainer.Hcw2OcrTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw1_pretrainer.Hcw1V5Pretrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-4b3a8bae",
+      "invariant": null,
+      "label": "HCW2 的 128D 向量与字符表都对齐冻结 HCE1 v7，且眼睛读出的 seen_text 会送 HCE1 编码后与视觉向量按 0.45/0.55 融合，形成眼→耳链路",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338304800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippocampus_v2.ClauseHippo256",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2df63b7b",
+      "invariant": null,
+      "label": "二进制的 --verify-hcw2 与 --demo-eye-brain-mouth 加载 HCW2VisionOrgan，做 0-bit 冻结校验与位级一致验收，并在闭环演示中作为眼睛器官",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338305500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.memory_engine.EnginePool",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2790bdca",
+      "invariant": null,
+      "label": "提案的本地视觉编码器推理侧在 HCW1 之后由 HCW2 v6 继续演进：保笔画 stride=2 + CTC 纯像素读字已落地",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338306200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-97b73732",
+      "invariant": null,
+      "label": "闭环中眼睛器官由 HCW2 担任：从原始像素读出 seen_text、action、state 与 128D 视觉向量并转成 ROLE_VISION_OBJ 槽位",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338306800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2dff5f9c",
+      "invariant": null,
+      "label": "闭环中大脑由 HCOM1 算子大脑担任，整合 ROLE_TEXT_RULE 与 ROLE_VISION_OBJ 槽位并输出裁决与 nested_q_expr；其视觉槽联合蒸馏仍属待办提案",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338307500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-d0dd2e17",
+      "invariant": null,
+      "label": "该闭环的纯 CPU 演示入口是二进制的 --demo-eye-brain-mouth（run_demo_eye_brain_mouth）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338308100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.EnginePool",
+      "target_port": ""
     }
   ]
 }

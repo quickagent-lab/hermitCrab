@@ -20,7 +20,6 @@
 //!     multi-hop causal chain expansion (`A -> B -> C`), and active polarity conflict detection!
 
 use crate::hcom1_operator::Hcom1OperatorReasoner;
-use crate::hippocampus_v2::bert512::Hippocampus512;
 use crate::hippocampus_v2::clause_hippo_256::ClauseHippo256;
 use crate::hippocampus_v2::nli_cross::{NliCrossEncoder512, NliVerdict};
 use crate::reasoning_layer::{EvidenceSlot, ROLE_HISTORY_DONE, ROLE_TEXT_RULE};
@@ -1314,9 +1313,6 @@ pub struct HermitCrabMemoryEngine {
     online_train_steps: usize,
     /// Optional read-only frozen 256D FP16 Polarity-Split Clause Hippocampus (`HCE1`, `< 5 ms` CPU).
     clause_hippo_256: Option<Arc<ClauseHippo256>>,
-    /// Optional read-only frozen 512D Hippocampus (`hippo_512d.hcb`, 0-bit untouched) for
-    /// zero-lexical-overlap Chinese fuzzy clause recall.
-    hippo_512: Option<Arc<Hippocampus512>>,
     /// Optional read-only frozen 36 MB FP16 HNLI semantic eye (`nli_cross_512d.hnli`) for
     /// Top-K entailment reranking & natural-language contradiction detection.
     nli_cross: Option<Arc<NliCrossEncoder512>>,
@@ -1407,7 +1403,6 @@ impl HermitCrabMemoryEngine {
             trajectories: Vec::new(),
             online_train_steps: 0,
             clause_hippo_256: None,
-            hippo_512: None,
             nli_cross: None,
             hcom1_reasoner: None,
         };
@@ -1422,13 +1417,6 @@ impl HermitCrabMemoryEngine {
         self.backfill_clause_surface_keys()
     }
 
-    /// Attach a shared read-only frozen `Hippocampus512` (`hippo_512d.hcb`, 0-bit untouched)
-    /// and backfill any cached clauses that lack a 128D surface key.
-    pub fn attach_hippo_512(&mut self, hippo: Arc<Hippocampus512>) -> Result<usize, String> {
-        self.hippo_512 = Some(hippo);
-        self.backfill_clause_surface_keys()
-    }
-
     /// Attach a shared read-only frozen `NliCrossEncoder512` (`nli_cross_512d.hnli`, 0-bit untouched).
     pub fn attach_nli_cross(&mut self, nli: Arc<NliCrossEncoder512>) {
         self.nli_cross = Some(nli);
@@ -1440,13 +1428,9 @@ impl HermitCrabMemoryEngine {
     }
 
     fn active_surface_encoder_sig(&self) -> Option<String> {
-        if let Some(ref h256) = self.clause_hippo_256 {
-            Some(format!("hce1:{:016x}:{}", h256.checksum(), h256.out_dim))
-        } else if self.hippo_512.is_some() {
-            Some("hcb5:128".to_string())
-        } else {
-            None
-        }
+        self.clause_hippo_256
+            .as_ref()
+            .map(|h256| format!("hce1:{:016x}:{}", h256.checksum(), h256.out_dim))
     }
 
     /// Encode any clauses missing `surf_128d` (or encoded by a different surface hippocampus)
@@ -1485,19 +1469,13 @@ impl HermitCrabMemoryEngine {
             }
             return Ok(0);
         }
-        let encoded: Vec<(usize, usize, Vec<f32>)> = if let Some(ref h256) = self.clause_hippo_256 {
-            missing
-                .into_par_iter()
-                .map(|(ri, ci, text)| (ri, ci, h256.encode_key(&text)))
-                .collect()
-        } else if let Some(ref h512) = self.hippo_512 {
-            missing
-                .into_par_iter()
-                .map(|(ri, ci, text)| (ri, ci, h512.encode_clause_surface_key(&text)))
-                .collect()
-        } else {
+        let Some(ref h256) = self.clause_hippo_256 else {
             return Ok(0);
         };
+        let encoded: Vec<(usize, usize, Vec<f32>)> = missing
+            .into_par_iter()
+            .map(|(ri, ci, text)| (ri, ci, h256.encode_key(&text)))
+            .collect();
 
         let count = encoded.len();
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -2038,11 +2016,6 @@ impl HermitCrabMemoryEngine {
             clause_texts
                 .par_iter()
                 .map(|ct| h256.encode_key(ct))
-                .collect()
-        } else if let Some(ref hippo) = self.hippo_512 {
-            clause_texts
-                .par_iter()
-                .map(|ct| hippo.encode_clause_surface_key(ct))
                 .collect()
         } else {
             vec![Vec::new(); clause_texts.len()]
@@ -2616,13 +2589,10 @@ impl HermitCrabMemoryEngine {
         let t0 = std::time::Instant::now();
         let q_tokens = tokenize_mixed_open(&req.query, &self.open_vocab, self.max_cjk_len);
         let q_sem = self.compute_record_sem_vec(&q_tokens);
-        let q_surf_128: Option<Vec<f32>> = if let Some(ref h256) = self.clause_hippo_256 {
-            Some(h256.encode_query(&req.query))
-        } else {
-            self.hippo_512
-                .as_ref()
-                .map(|h| h.encode_clause_surface_query(&req.query))
-        };
+        let q_surf_128: Option<Vec<f32>> = self
+            .clause_hippo_256
+            .as_ref()
+            .map(|h256| h256.encode_query(&req.query));
 
         // Identify known operator tokens present in the query for polarity & `q_目标` inference
         let known_op_vocab: FxHashSet<usize> = self
@@ -3438,7 +3408,7 @@ impl HermitCrabMemoryEngine {
             vocab_size: self.geom.id_to_tok.len(),
             online_train_steps: self.online_train_steps,
             hippo256_attached: self.clause_hippo_256.is_some(),
-            hippo512_attached: self.hippo_512.is_some(),
+            hippo512_attached: false,
             nli_cross_attached: self.nli_cross.is_some(),
             hcom1_attached: self.hcom1_reasoner.is_some(),
             scopes: scopes.into_iter().collect(),

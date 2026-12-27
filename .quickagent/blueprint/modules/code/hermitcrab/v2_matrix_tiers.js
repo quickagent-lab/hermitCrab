@@ -1,0 +1,8 @@
+class V2MatrixTiers {
+  static kind = "module";
+  static tags = ["rust","v2","matrix_size","8x8","64d","64x64","scratchpad","clamped_relay","outer_blocks","temporary_workspace","crystallization","perception_encoder","matrix81"];
+  static anchors = ["hermitcrab_rs/src/v2/mod.rs","hermitcrab_rs/src/v2/outer_blocks.rs","hermitcrab_rs/src/v2/clamped_relay.rs","hermitcrab_rs/src/v2/scratchpad.rs","hermitcrab_rs/src/matrix81_learning_sim.rs","hermitcrab_rs/src/hippocampus_v2/clause_hippo_256.rs","hermitcrab_rs/src/hippocampus_v2/bert512.rs","hermitcrab_rs/src/hippocampus_v2/nli_cross.rs"];
+  static rules = ["v2 体系的矩阵尺度分工原则是「临时用大，长期留小」：长期沉淀与推理的通用货币是 8×8（64D）算子矩阵，更大的矩阵只在计算中临时展开，算完结晶回 8×8 后立即释放。","口径澄清：src/v2/ 是升级到 64D / 8×8 之后的关系房体系；以 3D 为最小单位、碎房过多导致跨房代价过高的方案属更早被弃用的设计，不要把它当作 v2 的现状。", "hermitcrab_rs/src/v2/ 现仅保留 mod.rs 与 math64.rs：旧 3D / 旧 512D 线的 v2/outer_blocks.rs（64×64 外层专家块）、v2/clamped_relay.rs（64×64 双向夹逼中继）、v2/scratchpad.rs（(8K)×(8K) 块正交草稿板）、v2/projector_logic.rs、src/matrix81_learning_sim.rs（81×81 早期模拟台）与 hippocampus_v2/bert512.rs（HCB5 512D 编码器）已从仓库删除，不要再按这些路径查找实现。", "现役 hippocampus_v2 感知器官只有 clause_hippo_256.rs（HCE1 256D）、vision_hippo.rs（视觉 HCV1/HCW1/HCW2）与 nli_cross.rs（HNLI 交叉编码器），均为冻结只读感知器官，不参与 8×8 代数核心的算子运算。", "8×8 投影矩阵的秩上限是 8，正交概念集合最多只能有 8 个两两正交的维度；需要更多正交概念时不能把单枚矩阵改大，只能靠并联多个 8×8 矩阵（旧 64×64 外层块池与 (8K)×(8K) 草稿板实现已删除）。"];
+  static summary = "v2 体系的矩阵尺度分层原则：长期通用货币是 8×8（64D）算子矩阵，更大的矩阵只在计算中临时展开并结晶回 8×8 后释放；256D clause 与 NLI 交叉编码器属冻结只读感知器官。旧 3D 与旧 512D 线已从仓库删除：v2/ 仅保留 mod.rs 与 math64.rs，hippocampus_v2 仅保留 clause_hippo_256、vision_hippo、nli_cross。";
+  static provenance = [{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":31,"seq":6243,"note":"archivist update","updated_at":"2026-12-27T06:14:47.039691300+00:00"}];
+}

@@ -1,0 +1,29 @@
+{
+  "screens_total": 160,
+  "screens_ok": 160,
+  "widgets_total": 2186,
+  "intents_total": 6541,
+  "risk_or_prereq_widgets": 89,
+  "leaked_intents_filtered": 8,
+  "by_split": {
+    "train": 1934,
+    "blind_unseen": 252
+  },
+  "by_action": {
+    "type_text": 305,
+    "toggle_check": 94,
+    "click": 1772,
+    "close_cancel": 15
+  },
+  "by_state": {
+    "input_box": 305,
+    "toggle": 94,
+    "tab": 355,
+    "enabled": 1320,
+    "link": 65,
+    "selected": 40,
+    "danger": 7
+  },
+  "avg_qwen4_ms": 8914.3,
+  "wall_s": 183.7
+}

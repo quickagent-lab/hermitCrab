@@ -34,6 +34,12 @@ data/real_sessions_corpus/
 data/real_sessions_distilled/*.jsonl
 data/reasoning_distill/
 data/reasoning_distill_v2/
+data/vision_som_v4/raw_capture/
+data/vision_som_v4/raw_capture.tar.gz
+data/vision_som_v4/som_preview/
+data/vision_som_v4/crops/
+data/vision_som_v4/som_images/
+data/vision_som_v4/distilled_widgets.jsonl
 
 # Generated logs and visualizations
 *.log

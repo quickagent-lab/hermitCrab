@@ -720,6 +720,1003 @@ impl VisionHippo {
     }
 }
 
+// ============================================================================
+// HCV1 v4 (`HCW1`) — High-DPI Local Widget-Crop Vision Hippocampus
+// ============================================================================
+
+pub const HCW1_MAGIC: &[u8; 4] = b"HCW1";
+pub const HCW1_VERSION: u32 = 1;
+
+pub const WIDGET_STATE_NAMES: [&str; 6] = [
+    "enabled",
+    "input_box",
+    "tab",
+    "toggle",
+    "selected",
+    "danger",
+];
+
+#[derive(Debug, Clone)]
+pub struct EncodedWidget {
+    pub vec_128d: Vec<f32>,
+    pub action_logits: Vec<f32>,
+    pub state_logits: Vec<f32>,
+    pub action_id: usize,
+    pub action: &'static str,
+    pub state_id: usize,
+    pub state: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct WidgetGroundingHit {
+    pub found: bool,
+    pub widget_index: usize,
+    pub best_cos: f32,
+    pub second_cos: f32,
+    pub action: &'static str,
+    pub state: &'static str,
+}
+
+/// Frozen read-only `HCW1` High-DPI Local Widget-Crop Vision Hippocampus (~2.6 MB FP16, < 1 ms CPU).
+pub struct WidgetVisionEncoder {
+    pub version: u32,
+    pub in_w: usize,
+    pub in_h: usize,
+    pub grid_w: usize,
+    pub grid_h: usize,
+    pub num_tokens: usize,
+    pub c_mid: usize,
+    pub d_model: usize,
+    pub num_layers: usize,
+    pub num_heads: usize,
+    pub head_dim: usize,
+    pub ffn_dim: usize,
+    pub out_dim: usize,
+    pub num_actions: usize,
+    pub num_states: usize,
+    conv1: Conv2d,
+    conv2: Conv2d,
+    pos_2d: Vec<f32>,
+    layers: Vec<VisLayer>,
+    final_norm: Vec<f32>,
+    pool_q: Vec<f32>,
+    proj_widget: Linear,
+    action_head: Linear,
+    state_head: Linear,
+    frozen_ck: u64,
+}
+
+fn build_2d_pe_rect_rs(grid_h: usize, grid_w: usize, d_model: usize) -> Vec<f32> {
+    let half = d_model / 2;
+    let quarter = half / 2;
+    let mut div = Vec::with_capacity(quarter);
+    for i in 0..quarter {
+        div.push((-(10000.0f32.ln()) * (i as f32) / (quarter as f32)).exp());
+    }
+    let mut pe = vec![0.0f32; grid_h * grid_w * d_model];
+    let mut idx = 0usize;
+    for r in 0..grid_h {
+        for c in 0..grid_w {
+            let base = idx * d_model;
+            for i in 0..quarter {
+                pe[base + i] = (r as f32 * div[i]).sin();
+                pe[base + quarter + i] = (r as f32 * div[i]).cos();
+                pe[base + half + i] = (c as f32 * div[i]).sin();
+                pe[base + half + quarter + i] = (c as f32 * div[i]).cos();
+            }
+            idx += 1;
+        }
+    }
+    pe
+}
+
+fn conv2d_rect_forward(
+    conv: &Conv2d,
+    input: &[f32],
+    in_h: usize,
+    in_w: usize,
+    apply_half_relu2: bool,
+) -> (Vec<f32>, usize, usize) {
+    let out_h = (in_h + 2 * conv.pad - conv.kh) / conv.stride + 1;
+    let out_w = (in_w + 2 * conv.pad - conv.kw) / conv.stride + 1;
+    let mut out = vec![0.0f32; conv.oc * out_h * out_w];
+    let in_hw = in_h * in_w;
+    let out_hw = out_h * out_w;
+    let k_stride_ic = conv.kh * conv.kw;
+    let k_stride_oc = conv.ic * k_stride_ic;
+
+    for oc in 0..conv.oc {
+        let bias = conv.b[oc];
+        let w_oc = &conv.w[oc * k_stride_oc..(oc + 1) * k_stride_oc];
+        let out_plane = &mut out[oc * out_hw..(oc + 1) * out_hw];
+        for oh in 0..out_h {
+            let ih0 = (oh * conv.stride) as isize - conv.pad as isize;
+            for ow in 0..out_w {
+                let iw0 = (ow * conv.stride) as isize - conv.pad as isize;
+                let mut acc = bias;
+                for ic in 0..conv.ic {
+                    let in_plane = &input[ic * in_hw..(ic + 1) * in_hw];
+                    let w_ic = &w_oc[ic * k_stride_ic..(ic + 1) * k_stride_ic];
+                    for kr in 0..conv.kh {
+                        let ir = ih0 + kr as isize;
+                        if ir < 0 || ir >= in_h as isize {
+                            continue;
+                        }
+                        let ir_off = (ir as usize) * in_w;
+                        let kw_off = kr * conv.kw;
+                        for kc in 0..conv.kw {
+                            let ic_pos = iw0 + kc as isize;
+                            if ic_pos >= 0 && ic_pos < in_w as isize {
+                                acc += in_plane[ir_off + ic_pos as usize] * w_ic[kw_off + kc];
+                            }
+                        }
+                    }
+                }
+                if apply_half_relu2 {
+                    acc = if acc > 0.0 { 0.5 * acc * acc } else { 0.0 };
+                }
+                out_plane[oh * out_w + ow] = acc;
+            }
+        }
+    }
+    (out, out_h, out_w)
+}
+
+impl WidgetVisionEncoder {
+    pub fn load_hcw1<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        let f = File::open(path.as_ref())
+            .map_err(|e| format!("open HCW1 {}: {e}", path.as_ref().display()))?;
+        let mut r = BufReader::new(f);
+        let mut magic = [0u8; 4];
+        r.read_exact(&mut magic).map_err(|e| format!("read HCW1 magic: {e}"))?;
+        if &magic != HCW1_MAGIC {
+            return Err(format!("invalid HCW1 magic: {magic:?}"));
+        }
+        let version = read_u32(&mut r)?;
+        if version != HCW1_VERSION {
+            return Err(format!("unsupported HCW1 version: {version}"));
+        }
+        let in_w = read_u32(&mut r)? as usize;
+        let in_h = read_u32(&mut r)? as usize;
+        let c_mid = read_u32(&mut r)? as usize;
+        let d_model = read_u32(&mut r)? as usize;
+        let num_layers = read_u32(&mut r)? as usize;
+        let num_heads = read_u32(&mut r)? as usize;
+        let ffn_dim = read_u32(&mut r)? as usize;
+        let out_dim = read_u32(&mut r)? as usize;
+        let num_actions = read_u32(&mut r)? as usize;
+        let num_states = read_u32(&mut r)? as usize;
+
+        if in_w % 16 != 0 || in_h % 16 != 0 || d_model % num_heads != 0 {
+            return Err("invalid HCW1 geometry".to_string());
+        }
+        let grid_w = in_w / 16;
+        let grid_h = in_h / 16;
+        let num_tokens = grid_w * grid_h;
+        let head_dim = d_model / num_heads;
+
+        let conv1 = Conv2d::read(&mut r)?;
+        let conv2 = Conv2d::read(&mut r)?;
+
+        let mut layers = Vec::with_capacity(num_layers);
+        for _ in 0..num_layers {
+            let norm1 = read_f16_vec(&mut r, d_model)?;
+            let wq = Linear::read(&mut r)?;
+            let wk = Linear::read(&mut r)?;
+            let wv = Linear::read(&mut r)?;
+            let wo = Linear::read(&mut r)?;
+            let norm2 = read_f16_vec(&mut r, d_model)?;
+            let ffn1 = Linear::read(&mut r)?;
+            let ffn2 = Linear::read(&mut r)?;
+            layers.push(VisLayer {
+                norm1,
+                wq,
+                wk,
+                wv,
+                wo,
+                norm2,
+                ffn1,
+                ffn2,
+            });
+        }
+        let final_norm = read_f16_vec(&mut r, d_model)?;
+        let pool_q = read_f16_vec(&mut r, d_model)?;
+        let proj_widget = Linear::read(&mut r)?;
+        let action_head = Linear::read(&mut r)?;
+        let state_head = Linear::read(&mut r)?;
+        let pos_2d = build_2d_pe_rect_rs(grid_h, grid_w, d_model);
+
+        let mut model = Self {
+            version,
+            in_w,
+            in_h,
+            grid_w,
+            grid_h,
+            num_tokens,
+            c_mid,
+            d_model,
+            num_layers,
+            num_heads,
+            head_dim,
+            ffn_dim,
+            out_dim,
+            num_actions,
+            num_states,
+            conv1,
+            conv2,
+            pos_2d,
+            layers,
+            final_norm,
+            pool_q,
+            proj_widget,
+            action_head,
+            state_head,
+            frozen_ck: 0,
+        };
+        model.frozen_ck = model.checksum();
+        Ok(model)
+    }
+
+    pub fn checksum(&self) -> u64 {
+        fn feed(h: &mut u64, vs: &[f32]) {
+            for &v in vs {
+                *h ^= v.to_bits() as u64;
+                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        self.conv1.fnv(&mut h);
+        self.conv2.fnv(&mut h);
+        for l in &self.layers {
+            feed(&mut h, &l.norm1);
+            l.wq.fnv(&mut h);
+            l.wk.fnv(&mut h);
+            l.wv.fnv(&mut h);
+            l.wo.fnv(&mut h);
+            feed(&mut h, &l.norm2);
+            l.ffn1.fnv(&mut h);
+            l.ffn2.fnv(&mut h);
+        }
+        feed(&mut h, &self.final_norm);
+        feed(&mut h, &self.pool_q);
+        self.proj_widget.fnv(&mut h);
+        self.action_head.fnv(&mut h);
+        self.state_head.fnv(&mut h);
+        h
+    }
+
+    pub fn verify_frozen_0bit(&self) -> bool {
+        self.checksum() == self.frozen_ck
+    }
+
+    /// Encode one letterboxed `in_h × in_w × 3` RGB u8 widget crop into the frozen `HCE1 v7` 128D sphere.
+    pub fn encode_widget_rgb(&self, rgb_hwc: &[u8]) -> Result<EncodedWidget, String> {
+        let expected = self.in_w * self.in_h * 3;
+        if rgb_hwc.len() != expected {
+            return Err(format!(
+                "HCW1 expected {} RGB bytes ({}x{}x3), got {}",
+                expected,
+                self.in_w,
+                self.in_h,
+                rgb_hwc.len()
+            ));
+        }
+        let hw = self.in_w * self.in_h;
+        let mut chw = vec![0.0f32; 3 * hw];
+        for p in 0..hw {
+            chw[p] = (rgb_hwc[p * 3] as f32 / 255.0 - 0.5) * 2.0;
+            chw[hw + p] = (rgb_hwc[p * 3 + 1] as f32 / 255.0 - 0.5) * 2.0;
+            chw[2 * hw + p] = (rgb_hwc[p * 3 + 2] as f32 / 255.0 - 0.5) * 2.0;
+        }
+
+        let (c1, h1, w1) = conv2d_rect_forward(&self.conv1, &chw, self.in_h, self.in_w, true);
+        let (c2, h2, w2) = conv2d_rect_forward(&self.conv2, &c1, h1, w1, false);
+        let n = h2 * w2;
+        let d = self.d_model;
+        let mut x = vec![0.0f32; n * d];
+        for r in 0..h2 {
+            for c in 0..w2 {
+                let tok = r * w2 + c;
+                let spatial = tok;
+                let dst = &mut x[tok * d..(tok + 1) * d];
+                let pe = &self.pos_2d[tok * d..(tok + 1) * d];
+                for ch in 0..d {
+                    dst[ch] = c2[ch * n + spatial] + POS_2D_SCALE_V2 * pe[ch];
+                }
+            }
+        }
+
+        let mut h = vec![0.0f32; n * d];
+        let mut q = vec![0.0f32; n * d];
+        let mut k = vec![0.0f32; n * d];
+        let mut v = vec![0.0f32; n * d];
+        let mut ctx = vec![0.0f32; n * d];
+        let mut o_buf = vec![0.0f32; d];
+        let mut ff_buf = vec![0.0f32; self.ffn_dim];
+        let scale = 1.0f32 / (self.head_dim as f32).sqrt();
+
+        for layer in &self.layers {
+            for t in 0..n {
+                rms_norm_into(&x[t * d..(t + 1) * d], &layer.norm1, &mut h[t * d..(t + 1) * d]);
+                layer.wq.forward_into(&h[t * d..(t + 1) * d], &mut q[t * d..(t + 1) * d]);
+                layer.wk.forward_into(&h[t * d..(t + 1) * d], &mut k[t * d..(t + 1) * d]);
+                layer.wv.forward_into(&h[t * d..(t + 1) * d], &mut v[t * d..(t + 1) * d]);
+            }
+            ctx.fill(0.0);
+            for hd in 0..self.num_heads {
+                let hoff = hd * self.head_dim;
+                for qi in 0..n {
+                    let qv = &q[qi * d + hoff..qi * d + hoff + self.head_dim];
+                    let mut scores = vec![0.0f32; n];
+                    let mut max_s = f32::NEG_INFINITY;
+                    for ki in 0..n {
+                        let kv = &k[ki * d + hoff..ki * d + hoff + self.head_dim];
+                        let mut dot = 0.0f32;
+                        for j in 0..self.head_dim {
+                            dot += qv[j] * kv[j];
+                        }
+                        let s = dot * scale;
+                        scores[ki] = s;
+                        if s > max_s {
+                            max_s = s;
+                        }
+                    }
+                    let mut denom = 0.0f32;
+                    for s in &mut scores {
+                        *s = (*s - max_s).exp();
+                        denom += *s;
+                    }
+                    let inv = 1.0f32 / denom.max(1e-12);
+                    let out_slice = &mut ctx[qi * d + hoff..qi * d + hoff + self.head_dim];
+                    for ki in 0..n {
+                        let w = scores[ki] * inv;
+                        let vv = &v[ki * d + hoff..ki * d + hoff + self.head_dim];
+                        for j in 0..self.head_dim {
+                            out_slice[j] += w * vv[j];
+                        }
+                    }
+                }
+            }
+            for t in 0..n {
+                layer.wo.forward_into(&ctx[t * d..(t + 1) * d], &mut o_buf);
+                let x_row = &mut x[t * d..(t + 1) * d];
+                for j in 0..d {
+                    x_row[j] += o_buf[j];
+                }
+                rms_norm_into(x_row, &layer.norm2, &mut h[t * d..(t + 1) * d]);
+                layer.ffn1.forward_into(&h[t * d..(t + 1) * d], &mut ff_buf);
+                for val in &mut ff_buf {
+                    *val = if *val > 0.0 { 0.5 * (*val) * (*val) } else { 0.0 };
+                }
+                layer.ffn2.forward_into(&ff_buf, &mut o_buf);
+                for j in 0..d {
+                    x_row[j] += o_buf[j];
+                }
+            }
+        }
+
+        // Final RMSNorm + Zero-Softmax sparse ReLU^2 attention pooling
+        for t in 0..n {
+            rms_norm_into(&x[t * d..(t + 1) * d], &self.final_norm, &mut h[t * d..(t + 1) * d]);
+        }
+        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
+        let mut weights = vec![0.0f32; n];
+        let mut w_sum = 0.0f32;
+        for t in 0..n {
+            let row = &h[t * d..(t + 1) * d];
+            let mut dot = 0.0f32;
+            for j in 0..d {
+                dot += row[j] * self.pool_q[j];
+            }
+            let sc = dot * inv_sqrt_d;
+            let wr = if sc > 0.0 { sc * sc } else { 0.0 } + 1e-4;
+            weights[t] = wr;
+            w_sum += wr;
+        }
+        let mut pooled = vec![0.0f32; d];
+        for t in 0..n {
+            let w = weights[t] / w_sum.max(1e-12);
+            let row = &h[t * d..(t + 1) * d];
+            for j in 0..d {
+                pooled[j] += w * row[j];
+            }
+        }
+
+        let mut vec_128d = vec![0.0f32; self.out_dim];
+        self.proj_widget.forward_into(&pooled, &mut vec_128d);
+        let norm = vec_128d
+            .iter()
+            .map(|&v| v * v)
+            .sum::<f32>()
+            .sqrt()
+            .max(1e-6);
+        for v in &mut vec_128d {
+            *v /= norm;
+        }
+
+        let mut action_logits = vec![0.0f32; self.num_actions];
+        self.action_head.forward_into(&pooled, &mut action_logits);
+        let mut state_logits = vec![0.0f32; self.num_states];
+        self.state_head.forward_into(&pooled, &mut state_logits);
+
+        let action_id = action_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let state_id = state_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+
+        Ok(EncodedWidget {
+            vec_128d,
+            action_logits,
+            state_logits,
+            action_id,
+            action: ACTION_NAMES.get(action_id).copied().unwrap_or("click"),
+            state_id,
+            state: WIDGET_STATE_NAMES.get(state_id).copied().unwrap_or("enabled"),
+        })
+    }
+
+    /// Encode a batch of screen widget crops in parallel using rayon.
+    pub fn encode_widgets_batch(&self, crops_rgb: &[&[u8]]) -> Result<Vec<EncodedWidget>, String> {
+        crops_rgb
+            .par_iter()
+            .map(|rgb| self.encode_widget_rgb(rgb))
+            .collect()
+    }
+
+    /// Ground a 128D intent vector (`HCE1 v7`) against all candidate widgets on a screen (ZERO Softmax!).
+    pub fn ground_widget_intent(
+        widgets: &[EncodedWidget],
+        q_intent_128d: &[f32],
+        min_cos: f32,
+    ) -> WidgetGroundingHit {
+        let mut best_idx = 0usize;
+        let mut best_cos = f32::NEG_INFINITY;
+        let mut second_cos = f32::NEG_INFINITY;
+        for (i, w) in widgets.iter().enumerate() {
+            let n = w.vec_128d.len().min(q_intent_128d.len());
+            let mut dot = 0.0f32;
+            for j in 0..n {
+                dot += w.vec_128d[j] * q_intent_128d[j];
+            }
+            if dot > best_cos {
+                second_cos = best_cos;
+                best_cos = dot;
+                best_idx = i;
+            } else if dot > second_cos {
+                second_cos = dot;
+            }
+        }
+        if widgets.is_empty() || best_cos < min_cos {
+            return WidgetGroundingHit {
+                found: false,
+                widget_index: 0,
+                best_cos: if best_cos.is_finite() { best_cos } else { 0.0 },
+                second_cos: if second_cos.is_finite() { second_cos } else { 0.0 },
+                action: "click",
+                state: "enabled",
+            };
+        }
+        WidgetGroundingHit {
+            found: true,
+            widget_index: best_idx,
+            best_cos,
+            second_cos: if second_cos.is_finite() { second_cos } else { 0.0 },
+            action: widgets[best_idx].action,
+            state: widgets[best_idx].state,
+        }
+    }
+}
+
+// ============================================================================
+// HCW2 (v6) — Stroke-Preserving `stride=2` + CTC Character Reading Vision Organ
+// ============================================================================
+
+pub const HCW2_MAGIC: &[u8; 4] = b"HCW2";
+pub const HCW2_VERSION: u32 = 1;
+
+struct Conv2dRect {
+    oc: usize,
+    ic: usize,
+    kh: usize,
+    kw: usize,
+    sh: usize,
+    sw: usize,
+    ph: usize,
+    pw: usize,
+    w: Vec<f32>,
+    b: Vec<f32>,
+}
+
+impl Conv2dRect {
+    fn read<R: Read>(r: &mut R) -> Result<Self, String> {
+        let oc = read_u32(r)? as usize;
+        let ic = read_u32(r)? as usize;
+        let kh = read_u32(r)? as usize;
+        let kw = read_u32(r)? as usize;
+        let sh = read_u32(r)? as usize;
+        let sw = read_u32(r)? as usize;
+        let ph = read_u32(r)? as usize;
+        let pw = read_u32(r)? as usize;
+        let w = read_f16_vec(r, oc * ic * kh * kw)?;
+        let b = read_f16_vec(r, oc)?;
+        Ok(Self {
+            oc,
+            ic,
+            kh,
+            kw,
+            sh,
+            sw,
+            ph,
+            pw,
+            w,
+            b,
+        })
+    }
+
+    fn fnv(&self, h: &mut u64) {
+        for &v in self.w.iter().step_by(31) {
+            *h ^= v.to_bits() as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+        for &v in &self.b {
+            *h ^= v.to_bits() as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+
+    fn forward(
+        &self,
+        input: &[f32],
+        in_h: usize,
+        in_w: usize,
+        apply_half_relu2: bool,
+    ) -> (Vec<f32>, usize, usize) {
+        let out_h = (in_h + 2 * self.ph - self.kh) / self.sh + 1;
+        let out_w = (in_w + 2 * self.pw - self.kw) / self.sw + 1;
+        let mut out = vec![0.0f32; self.oc * out_h * out_w];
+        let in_hw = in_h * in_w;
+        let out_hw = out_h * out_w;
+        let k_stride_ic = self.kh * self.kw;
+        let k_stride_oc = self.ic * k_stride_ic;
+
+        for oc in 0..self.oc {
+            let bias = self.b[oc];
+            let w_oc = &self.w[oc * k_stride_oc..(oc + 1) * k_stride_oc];
+            let out_plane = &mut out[oc * out_hw..(oc + 1) * out_hw];
+            for oh in 0..out_h {
+                let ih0 = (oh * self.sh) as isize - self.ph as isize;
+                for ow in 0..out_w {
+                    let iw0 = (ow * self.sw) as isize - self.pw as isize;
+                    let mut acc = bias;
+                    for ic in 0..self.ic {
+                        let in_plane = &input[ic * in_hw..(ic + 1) * in_hw];
+                        let w_ic = &w_oc[ic * k_stride_ic..(ic + 1) * k_stride_ic];
+                        for kr in 0..self.kh {
+                            let ir = ih0 + kr as isize;
+                            if ir < 0 || ir >= in_h as isize {
+                                continue;
+                            }
+                            let ir_off = (ir as usize) * in_w;
+                            let kw_off = kr * self.kw;
+                            for kc in 0..self.kw {
+                                let ic_pos = iw0 + kc as isize;
+                                if ic_pos >= 0 && ic_pos < in_w as isize {
+                                    acc += in_plane[ir_off + ic_pos as usize] * w_ic[kw_off + kc];
+                                }
+                            }
+                        }
+                    }
+                    if apply_half_relu2 {
+                        acc = if acc > 0.0 { 0.5 * acc * acc } else { 0.0 };
+                    }
+                    out_plane[oh * out_w + ow] = acc;
+                }
+            }
+        }
+        (out, out_h, out_w)
+    }
+}
+
+fn build_1d_pe_rs(seq_len: usize, d_model: usize) -> Vec<f32> {
+    let half = d_model / 2;
+    let mut div = Vec::with_capacity(half);
+    for i in 0..half {
+        div.push((-(2.0 * i as f64) * (10000.0f64.ln()) / (d_model as f64)).exp());
+    }
+    let mut pe = vec![0.0f32; seq_len * d_model];
+    for pos in 0..seq_len {
+        let base = pos * d_model;
+        for i in 0..half {
+            let ang = (pos as f64) * div[i];
+            pe[base + 2 * i] = ang.sin() as f32;
+            pe[base + 2 * i + 1] = ang.cos() as f32;
+        }
+    }
+    pe
+}
+
+#[derive(Debug, Clone)]
+pub struct HCW2WidgetOutput {
+    /// Text directly read from raw widget pixels by the visual organ's CTC head!
+    pub seen_text: String,
+    /// Unit-norm 128D visual semantic vector aligned to frozen `HCE1 v7`.
+    pub vec_128d: Vec<f32>,
+    pub action_logits: Vec<f32>,
+    pub state_logits: Vec<f32>,
+    pub action_id: usize,
+    pub action: &'static str,
+    pub state_id: usize,
+    pub state: &'static str,
+}
+
+/// Frozen read-only `HCW2` Stroke-Preserving Character-Reading Vision Organ (~4.16 MB FP16).
+pub struct HCW2VisionOrgan {
+    pub version: u32,
+    pub in_w: usize,
+    pub in_h: usize,
+    pub seq_len: usize,
+    pub d_model: usize,
+    pub num_layers: usize,
+    pub num_heads: usize,
+    pub head_dim: usize,
+    pub ffn_dim: usize,
+    pub out_dim: usize,
+    pub num_actions: usize,
+    pub num_states: usize,
+    pub id_to_char: Vec<String>,
+    conv1: Conv2dRect,
+    conv2: Conv2dRect,
+    conv3: Conv2dRect,
+    conv_col: Conv2dRect,
+    pos_1d: Vec<f32>,
+    layers: Vec<VisLayer>,
+    final_norm: Vec<f32>,
+    ctc_head: Linear,
+    pool_q: Vec<f32>,
+    proj_widget: Linear,
+    action_head: Linear,
+    state_head: Linear,
+    frozen_ck: u64,
+}
+
+impl HCW2VisionOrgan {
+    pub fn load_hcw2<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        let f = File::open(path.as_ref())
+            .map_err(|e| format!("open HCW2 {}: {e}", path.as_ref().display()))?;
+        let mut r = BufReader::new(f);
+        let mut magic = [0u8; 4];
+        r.read_exact(&mut magic).map_err(|e| format!("read HCW2 magic: {e}"))?;
+        if &magic != HCW2_MAGIC {
+            return Err(format!("invalid HCW2 magic: {magic:?}"));
+        }
+        let version = read_u32(&mut r)?;
+        if version != HCW2_VERSION {
+            return Err(format!("unsupported HCW2 version: {version}"));
+        }
+        let in_w = read_u32(&mut r)? as usize;
+        let in_h = read_u32(&mut r)? as usize;
+        let seq_len = read_u32(&mut r)? as usize;
+        let d_model = read_u32(&mut r)? as usize;
+        let num_layers = read_u32(&mut r)? as usize;
+        let num_heads = read_u32(&mut r)? as usize;
+        let ffn_dim = read_u32(&mut r)? as usize;
+        let out_dim = read_u32(&mut r)? as usize;
+        let num_actions = read_u32(&mut r)? as usize;
+        let num_states = read_u32(&mut r)? as usize;
+        let vocab_size = read_u32(&mut r)? as usize;
+        let head_dim = d_model / num_heads;
+
+        let mut id_to_char = Vec::with_capacity(vocab_size);
+        for _ in 0..vocab_size {
+            let blen = read_u32(&mut r)? as usize;
+            let mut buf = vec![0u8; blen];
+            r.read_exact(&mut buf).map_err(|e| format!("read HCW2 vocab: {e}"))?;
+            id_to_char.push(String::from_utf8(buf).unwrap_or_default());
+        }
+
+        let conv1 = Conv2dRect::read(&mut r)?;
+        let conv2 = Conv2dRect::read(&mut r)?;
+        let conv3 = Conv2dRect::read(&mut r)?;
+        let conv_col = Conv2dRect::read(&mut r)?;
+
+        let mut layers = Vec::with_capacity(num_layers);
+        for _ in 0..num_layers {
+            let norm1 = read_f16_vec(&mut r, d_model)?;
+            let wq = Linear::read(&mut r)?;
+            let wk = Linear::read(&mut r)?;
+            let wv = Linear::read(&mut r)?;
+            let wo = Linear::read(&mut r)?;
+            let norm2 = read_f16_vec(&mut r, d_model)?;
+            let ffn1 = Linear::read(&mut r)?;
+            let ffn2 = Linear::read(&mut r)?;
+            layers.push(VisLayer {
+                norm1,
+                wq,
+                wk,
+                wv,
+                wo,
+                norm2,
+                ffn1,
+                ffn2,
+            });
+        }
+        let final_norm = read_f16_vec(&mut r, d_model)?;
+        let ctc_head = Linear::read(&mut r)?;
+        let pool_q = read_f16_vec(&mut r, d_model)?;
+        let proj_widget = Linear::read(&mut r)?;
+        let action_head = Linear::read(&mut r)?;
+        let state_head = Linear::read(&mut r)?;
+        let pos_1d = build_1d_pe_rs(seq_len, d_model);
+
+        let mut m = Self {
+            version,
+            in_w,
+            in_h,
+            seq_len,
+            d_model,
+            num_layers,
+            num_heads,
+            head_dim,
+            ffn_dim,
+            out_dim,
+            num_actions,
+            num_states,
+            id_to_char,
+            conv1,
+            conv2,
+            conv3,
+            conv_col,
+            pos_1d,
+            layers,
+            final_norm,
+            ctc_head,
+            pool_q,
+            proj_widget,
+            action_head,
+            state_head,
+            frozen_ck: 0,
+        };
+        m.frozen_ck = m.checksum();
+        Ok(m)
+    }
+
+    pub fn checksum(&self) -> u64 {
+        fn feed(h: &mut u64, vs: &[f32]) {
+            for &v in vs {
+                *h ^= v.to_bits() as u64;
+                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        self.conv1.fnv(&mut h);
+        self.conv2.fnv(&mut h);
+        self.conv3.fnv(&mut h);
+        self.conv_col.fnv(&mut h);
+        for l in &self.layers {
+            feed(&mut h, &l.norm1);
+            l.wq.fnv(&mut h);
+            l.wk.fnv(&mut h);
+            l.wv.fnv(&mut h);
+            l.wo.fnv(&mut h);
+            feed(&mut h, &l.norm2);
+            l.ffn1.fnv(&mut h);
+            l.ffn2.fnv(&mut h);
+        }
+        feed(&mut h, &self.final_norm);
+        self.ctc_head.fnv(&mut h);
+        feed(&mut h, &self.pool_q);
+        self.proj_widget.fnv(&mut h);
+        self.action_head.fnv(&mut h);
+        self.state_head.fnv(&mut h);
+        h
+    }
+
+    pub fn verify_frozen_0bit(&self) -> bool {
+        self.checksum() == self.frozen_ck
+    }
+
+    /// Encode one `in_h × in_w × 3` RGB u8 widget crop -> CTC `seen_text` + 128D sphere + action/state.
+    pub fn encode_widget_rgb(&self, rgb_hwc: &[u8]) -> Result<HCW2WidgetOutput, String> {
+        let expected = self.in_w * self.in_h * 3;
+        if rgb_hwc.len() != expected {
+            return Err(format!(
+                "HCW2 expected {} RGB bytes ({}x{}x3), got {}",
+                expected,
+                self.in_w,
+                self.in_h,
+                rgb_hwc.len()
+            ));
+        }
+        let hw = self.in_w * self.in_h;
+        let mut chw = vec![0.0f32; 3 * hw];
+        for p in 0..hw {
+            chw[p] = (rgb_hwc[p * 3] as f32 / 255.0 - 0.5) * 2.0;
+            chw[hw + p] = (rgb_hwc[p * 3 + 1] as f32 / 255.0 - 0.5) * 2.0;
+            chw[2 * hw + p] = (rgb_hwc[p * 3 + 2] as f32 / 255.0 - 0.5) * 2.0;
+        }
+
+        let (c1, h1, w1) = self.conv1.forward(&chw, self.in_h, self.in_w, true);
+        let (c2, h2, w2) = self.conv2.forward(&c1, h1, w1, true);
+        let (c3, h3, w3) = self.conv3.forward(&c2, h2, w2, true);
+        let (cc, hc, wc) = self.conv_col.forward(&c3, h3, w3, false);
+        debug_assert_eq!(hc, 1);
+        let n = wc;
+        let d = self.d_model;
+        let mut x = vec![0.0f32; n * d];
+        for t in 0..n {
+            let dst = &mut x[t * d..(t + 1) * d];
+            let pe = &self.pos_1d[t * d..(t + 1) * d];
+            for ch in 0..d {
+                dst[ch] = cc[ch * n + t] + POS_2D_SCALE_V2 * pe[ch];
+            }
+        }
+
+        let mut h = vec![0.0f32; n * d];
+        let mut q = vec![0.0f32; n * d];
+        let mut k = vec![0.0f32; n * d];
+        let mut v = vec![0.0f32; n * d];
+        let mut ctx = vec![0.0f32; n * d];
+        let mut o_buf = vec![0.0f32; d];
+        let mut ff_buf = vec![0.0f32; self.ffn_dim];
+        let scale = 1.0f32 / (self.head_dim as f32).sqrt();
+
+        for layer in &self.layers {
+            for t in 0..n {
+                rms_norm_into(&x[t * d..(t + 1) * d], &layer.norm1, &mut h[t * d..(t + 1) * d]);
+                layer.wq.forward_into(&h[t * d..(t + 1) * d], &mut q[t * d..(t + 1) * d]);
+                layer.wk.forward_into(&h[t * d..(t + 1) * d], &mut k[t * d..(t + 1) * d]);
+                layer.wv.forward_into(&h[t * d..(t + 1) * d], &mut v[t * d..(t + 1) * d]);
+            }
+            ctx.fill(0.0);
+            for hd in 0..self.num_heads {
+                let hoff = hd * self.head_dim;
+                for qi in 0..n {
+                    let qv = &q[qi * d + hoff..qi * d + hoff + self.head_dim];
+                    let mut scores = vec![0.0f32; n];
+                    let mut max_s = f32::NEG_INFINITY;
+                    for ki in 0..n {
+                        let kv = &k[ki * d + hoff..ki * d + hoff + self.head_dim];
+                        let mut dot = 0.0f32;
+                        for j in 0..self.head_dim {
+                            dot += qv[j] * kv[j];
+                        }
+                        let s = dot * scale;
+                        scores[ki] = s;
+                        if s > max_s {
+                            max_s = s;
+                        }
+                    }
+                    let mut denom = 0.0f32;
+                    for s in &mut scores {
+                        *s = (*s - max_s).exp();
+                        denom += *s;
+                    }
+                    let inv = 1.0f32 / denom.max(1e-12);
+                    let out_slice = &mut ctx[qi * d + hoff..qi * d + hoff + self.head_dim];
+                    for ki in 0..n {
+                        let w = scores[ki] * inv;
+                        let vv = &v[ki * d + hoff..ki * d + hoff + self.head_dim];
+                        for j in 0..self.head_dim {
+                            out_slice[j] += w * vv[j];
+                        }
+                    }
+                }
+            }
+            for t in 0..n {
+                layer.wo.forward_into(&ctx[t * d..(t + 1) * d], &mut o_buf);
+                let x_row = &mut x[t * d..(t + 1) * d];
+                for j in 0..d {
+                    x_row[j] += o_buf[j];
+                }
+                rms_norm_into(x_row, &layer.norm2, &mut h[t * d..(t + 1) * d]);
+                layer.ffn1.forward_into(&h[t * d..(t + 1) * d], &mut ff_buf);
+                for val in &mut ff_buf {
+                    *val = if *val > 0.0 { 0.5 * (*val) * (*val) } else { 0.0 };
+                }
+                layer.ffn2.forward_into(&ff_buf, &mut o_buf);
+                for j in 0..d {
+                    x_row[j] += o_buf[j];
+                }
+            }
+        }
+
+        // Final RMSNorm
+        for t in 0..n {
+            rms_norm_into(&x[t * d..(t + 1) * d], &self.final_norm, &mut h[t * d..(t + 1) * d]);
+        }
+
+        // 1. Greedy CTC decoding -> `seen_text` directly from pixels!
+        let v_size = self.id_to_char.len();
+        let mut ctc_buf = vec![0.0f32; v_size];
+        let mut seen_text = String::new();
+        let mut prev_id = 0usize;
+        for t in 0..n {
+            self.ctc_head
+                .forward_into(&h[t * d..(t + 1) * d], &mut ctc_buf);
+            let mut best_id = 0usize;
+            let mut best_v = f32::NEG_INFINITY;
+            for (i, &val) in ctc_buf.iter().enumerate() {
+                if val > best_v {
+                    best_v = val;
+                    best_id = i;
+                }
+            }
+            if best_id != 0 && best_id != prev_id && best_id < v_size {
+                seen_text.push_str(&self.id_to_char[best_id]);
+            }
+            prev_id = best_id;
+        }
+
+        // 2. Zero-Softmax sparse ReLU^2 pooling -> 128D sphere + action + state
+        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
+        let mut weights = vec![0.0f32; n];
+        let mut w_sum = 0.0f32;
+        for t in 0..n {
+            let row = &h[t * d..(t + 1) * d];
+            let mut dot = 0.0f32;
+            for j in 0..d {
+                dot += row[j] * self.pool_q[j];
+            }
+            let sc = dot * inv_sqrt_d;
+            let wr = if sc > 0.0 { sc * sc } else { 0.0 } + 1e-4;
+            weights[t] = wr;
+            w_sum += wr;
+        }
+        let mut pooled = vec![0.0f32; d];
+        for t in 0..n {
+            let w = weights[t] / w_sum.max(1e-12);
+            let row = &h[t * d..(t + 1) * d];
+            for j in 0..d {
+                pooled[j] += w * row[j];
+            }
+        }
+
+        let mut vec_128d = vec![0.0f32; self.out_dim];
+        self.proj_widget.forward_into(&pooled, &mut vec_128d);
+        let norm = vec_128d.iter().map(|&v| v * v).sum::<f32>().sqrt().max(1e-6);
+        for v in &mut vec_128d {
+            *v /= norm;
+        }
+
+        let mut action_logits = vec![0.0f32; self.num_actions];
+        self.action_head.forward_into(&pooled, &mut action_logits);
+        let mut state_logits = vec![0.0f32; self.num_states];
+        self.state_head.forward_into(&pooled, &mut state_logits);
+
+        let action_id = action_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let state_id = state_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+
+        Ok(HCW2WidgetOutput {
+            seen_text,
+            vec_128d,
+            action_logits,
+            state_logits,
+            action_id,
+            action: ACTION_NAMES.get(action_id).copied().unwrap_or("click"),
+            state_id,
+            state: WIDGET_STATE_NAMES.get(state_id).copied().unwrap_or("enabled"),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

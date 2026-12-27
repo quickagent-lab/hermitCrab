@@ -2,10 +2,9 @@
 name = "hermitcrab_rs"
 version = "0.1.0"
 edition = "2021"
-description = "Pure-CPU Zero-Forgetting Dynamic 3x6->3x9->3x15 Intelligence Engine + Trainable Geometric Logic Sensory Organ + Self-Encoded SQLite RAG"
+description = "HermitCrab Pure-CPU 64D/8x8 Operator-Matrix Reasoning Brain + Multi-Organ Hippocampus (HCE1/HCW2) & Incremental SQLite Smart-RAG Engine"
 
 [dependencies]
-jieba-rs = "0.7"
 rayon = "1.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustc-hash = "2.1"

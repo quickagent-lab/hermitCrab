@@ -8,10 +8,9 @@
 //!   - `--shadow-bench <WORKSPACE_DIR> --brain-dir <DIR>` (runs real QuickAgent shadow benchmark!)
 
 use hermitcrab_rs::hcom1_operator::Hcom1OperatorReasoner;
-use hermitcrab_rs::hippocampus_v2::bert512::Hippocampus512;
 use hermitcrab_rs::hippocampus_v2::clause_hippo_256::ClauseHippo256;
 use hermitcrab_rs::hippocampus_v2::nli_cross::NliCrossEncoder512;
-use hermitcrab_rs::hippocampus_v2::vision_hippo::VisionHippo;
+use hermitcrab_rs::hippocampus_v2::vision_hippo::{HCW2VisionOrgan, VisionHippo, WidgetVisionEncoder};
 use hermitcrab_rs::memory_engine::{
     HermitCrabMemoryEngine, InvalidateRequest, MemoryRecordInput, RecallRequest, TrajectoryInput,
 };
@@ -74,7 +73,6 @@ type TeacherWakeSignal = Arc<(Mutex<Vec<String>>, Condvar)>;
 struct EnginePool {
     brain_dir: PathBuf,
     hippo_256: Option<Arc<ClauseHippo256>>,
-    hippo_512: Option<Arc<Hippocampus512>>,
     nli_cross: Option<Arc<NliCrossEncoder512>>,
     hcom1: Option<Arc<Hcom1OperatorReasoner>>,
     teacher: TeacherRuntimeConfig,
@@ -86,7 +84,6 @@ impl EnginePool {
     fn new(
         brain_dir: PathBuf,
         hippo_256: Option<Arc<ClauseHippo256>>,
-        hippo_512: Option<Arc<Hippocampus512>>,
         nli_cross: Option<Arc<NliCrossEncoder512>>,
         hcom1: Option<Arc<Hcom1OperatorReasoner>>,
         teacher: TeacherRuntimeConfig,
@@ -95,7 +92,6 @@ impl EnginePool {
         Self {
             brain_dir,
             hippo_256,
-            hippo_512,
             nli_cross,
             hcom1,
             teacher,
@@ -127,8 +123,6 @@ impl EnginePool {
             let mut eng = HermitCrabMemoryEngine::open(path)?;
             if let Some(ref h256) = self.hippo_256 {
                 let _ = eng.attach_clause_hippo_256(Arc::clone(h256));
-            } else if let Some(ref h) = self.hippo_512 {
-                let _ = eng.attach_hippo_512(Arc::clone(h));
             }
             if let Some(ref n) = self.nli_cross {
                 eng.attach_nli_cross(Arc::clone(n));
@@ -1174,10 +1168,10 @@ fn run_fuzzy_bench(
         sync_light["elapsed_ms"].as_f64().unwrap_or(0.0)
     );
 
-    // 2. Load optional read-only Hippocampus512 + 36MB HNLI
+    // 2. Load optional read-only HCE1 + 36MB HNLI
     let h_path = hippo_path
         .map(PathBuf::from)
-        .or_else(|| find_default_checkpoint("checkpoints/v2_hippo_512_grad_v3/hippo_512d.hcb"));
+        .or_else(|| find_default_checkpoint("checkpoints/hippo1_clause_256d_v7/hippo1_clause_256d_v7.hce1"));
     let n_path = nli_path
         .map(PathBuf::from)
         .or_else(|| find_default_checkpoint("checkpoints/exp_nli_cross_512d/nli_cross_512d.hnli"));
@@ -1187,11 +1181,11 @@ fn run_fuzzy_bench(
     let mut nli_loaded = false;
     if let Some(ref hp) = h_path {
         let t_h = Instant::now();
-        let h5 = Hippocampus512::load_hcb5(hp)?;
-        let n_backfilled = eng_full.attach_hippo_512(Arc::new(h5))?;
+        let h256 = ClauseHippo256::load_hce1(hp)?;
+        let n_backfilled = eng_full.attach_clause_hippo_256(Arc::new(h256))?;
         h5_loaded = true;
         println!(
-            "  [器官B] 已挂载只读 Hippocampus512 ({}) | 并行编码 {} 条子句耗时 {:.2}s",
+            "  [器官B] 已挂载只读 HCE1 ({}) | 并行编码 {} 条子句耗时 {:.2}s",
             hp.file_name().unwrap_or_default().to_string_lossy(),
             n_backfilled,
             t_h.elapsed().as_secs_f64()
@@ -1927,17 +1921,8 @@ fn run_eval_bench(
             n_bf,
             backfill_s
         ));
-    } else if let Some(hp512) = hippo512_path {
-        let t_h = Instant::now();
-        let h512 = Hippocampus512::load_hcb5(hp512)?;
-        let n_bf = eng.attach_hippo_512(Arc::new(h512))?;
-        let backfill_s = t_h.elapsed().as_secs_f64();
-        hippo_label = Some(format!(
-            "HCB5-512D ({}, backfill={} clauses in {:.2}s)",
-            hp512.file_name().unwrap_or_default().to_string_lossy(),
-            n_bf,
-            backfill_s
-        ));
+    } else if let Some(_hp512) = hippo512_path {
+        return Err("legacy HCB5-512D removed; use --hippo256 <HCE1 v7>".into());
     }
 
     if hippo_label.is_some() {
@@ -2363,21 +2348,13 @@ fn run_demo_unified_brain(
     let ear = ClauseHippo256::load_hce1(hce1_path)?;
     let eye = VisionHippo::load_hcv1(hcv1_path)?;
     let brain = ReasoningLayer::load_hcrl1(hcrl1_path)?;
-    let mut mouth_h5: Option<Hippocampus512> = None;
-    if let (Some(hp), Some(mp)) = (hcb5_path, hcr3_path) {
-        if hp.is_file() && mp.is_file() {
-            let mut h5 = Hippocampus512::load_hcb5(hp)?;
-            h5.load_realizer_hcr3(mp)?;
-            mouth_h5 = Some(h5);
-        }
-    }
+    let _ = (hcb5_path, hcr3_path);
     println!(
-        "  [已挂载器官] 耳(HCE1)={} | 眼(HCV1)={} | 脑(HCRL1, T={}跳, 0-Softmax)={} | 嘴(HCR3)={}",
+        "  [已挂载器官] 耳(HCE1)={} | 眼(HCV1)={} | 脑(HCRL1, T={}跳, 0-Softmax)={}",
         ear.verify_frozen_0bit(),
         eye.verify_frozen_0bit(),
         brain.num_hops,
         brain.verify_frozen_0bit(),
-        mouth_h5.is_some()
     );
 
     // Optional real 256x256 desktop UI screenshot encoded ONCE by Eye (HCV1)
@@ -2444,43 +2421,9 @@ fn run_demo_unified_brain(
     }
 
     let speak = |goal: &str, dec: &str, selected_texts: &[String], click_hint: Option<String>| {
-        if let Some(ref h5) = mouth_h5 {
-            let verdict_cn = match dec {
-                "ACT_DIRECT" => "直接执行",
-                "ACT_PREREQ" => "先做前置",
-                "BLOCK_CONFLICT" => "拦截冲突",
-                "ANSWER_TEXT" => "问答结论",
-                _ => "请教老师",
-            };
-            // Reasoning Layer already resolved state diff: when `ACT_DIRECT` has completed history,
-            // pass the completed-state summary rather than raw "必须先..." rule text so Mouth never re-reasons!
-            let has_done_hist = selected_texts.iter().any(|s| s.starts_with("历史:"));
-            let clean_ev: Vec<String> = selected_texts
-                .iter()
-                .filter(|s| !s.starts_with("视觉:"))
-                .filter(|s| !(dec == "ACT_DIRECT" && has_done_hist && s.starts_with("规则:")))
-                .map(|s| {
-                    let s = s.strip_prefix("规则:").or_else(|| s.strip_prefix("历史:")).unwrap_or(s);
-                    s.split(" (0.").next().unwrap_or(s).trim().to_string()
-                })
-                .collect();
-            let ev_str = if clean_ev.is_empty() { "无".to_string() } else { clean_ev.join("；") };
-            let act_str = click_hint
-                .as_deref()
-                .map(|s| {
-                    let s = s.strip_prefix("视觉:").unwrap_or(s);
-                    s.split('@').next().unwrap_or(s).trim().to_string()
-                })
-                .unwrap_or_else(|| "无".to_string());
-            let prompt = format!(
-                "[表达]\n目标：{}\n判定：{}\n依据：{}\n动作：{}",
-                goal, verdict_cn, ev_str, act_str
-            );
-            let t_m = Instant::now();
-            if let Some(spoken) = h5.speak_prompt_guarded(&prompt, 72, 1.08, 6) {
-                println!("  [嘴(HCR3) 自然语言表达 ({:.0}ms)] 「{}」", t_m.elapsed().as_secs_f64() * 1000.0, spoken.trim());
-            }
-        }
+        let ev_str = selected_texts.join("；");
+        let ch_str = click_hint.unwrap_or_else(|| "无".to_string());
+        println!("  [嘴 表达] 目标=「{goal}」 | 裁决={dec} | 目标控件={ch_str} | 依据={ev_str}");
     };
 
     // Case 1: Vision + Text Rule Prerequisite -> ACT_PREREQ (`q_gap`!)
@@ -2615,6 +2558,345 @@ fn run_demo_unified_brain(
         brain.verify_frozen_0bit()
     );
     println!("================================================================================");
+    Ok(())
+}
+
+fn decode_b64_simple(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return Err(format!("invalid base64 byte: {b}")),
+        };
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Verify bit-level Python ↔ Rust FP16 parity for a `.hcw1` High-DPI Widget-Crop Vision Hippocampus.
+fn run_verify_hcw1_parity(hcw1_path: &Path, parity_json_path: &Path) -> Result<(), String> {
+    let m = WidgetVisionEncoder::load_hcw1(hcw1_path)?;
+    if !m.verify_frozen_0bit() {
+        return Err("HCW1 0-bit checksum failed right after load".into());
+    }
+    let raw = fs::read_to_string(parity_json_path)
+        .map_err(|e| format!("read hcw1 parity json: {e}"))?;
+    let cases: Vec<Value> = serde_json::from_str(&raw)
+        .map_err(|e| format!("parse hcw1 parity json: {e}"))?;
+    let mut max_vec_err = 0.0f32;
+    let mut max_act_err = 0.0f32;
+    let mut max_st_err = 0.0f32;
+    let mut total_ms = 0.0f64;
+
+    for (idx, c) in cases.iter().enumerate() {
+        let rgb = decode_b64_simple(c["rgb_u8_b64"].as_str().ok_or("missing rgb_u8_b64")?)?;
+        let exp_v: Vec<f32> = c["expected_vec_128d"]
+            .as_array()
+            .ok_or("missing expected_vec_128d")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+        let exp_a: Vec<f32> = c["expected_action_logits"]
+            .as_array()
+            .ok_or("missing expected_action_logits")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+        let exp_s: Vec<f32> = c["expected_state_logits"]
+            .as_array()
+            .ok_or("missing expected_state_logits")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+
+        let t0 = std::time::Instant::now();
+        let out = m.encode_widget_rgb(&rgb)?;
+        total_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+        let ve = out
+            .vec_128d
+            .iter()
+            .zip(exp_v.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        let ae = out
+            .action_logits
+            .iter()
+            .zip(exp_a.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        let se = out
+            .state_logits
+            .iter()
+            .zip(exp_s.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        max_vec_err = max_vec_err.max(ve);
+        max_act_err = max_act_err.max(ae);
+        max_st_err = max_st_err.max(se);
+        println!(
+            "  [case {idx}] {} | vec_err={ve:.3e} act_err={ae:.3e} state_err={se:.3e} | pred=({}, {})",
+            c["label"].as_str().unwrap_or(""),
+            out.action,
+            out.state
+        );
+    }
+
+    let ok_0bit = m.verify_frozen_0bit();
+    let avg_ms = total_ms / cases.len().max(1) as f64;
+    let max_all = max_vec_err.max(max_act_err).max(max_st_err);
+    println!(
+        "[HCW1 PARITY] cases={} | max_vec_err={max_vec_err:.3e} | max_act_err={max_act_err:.3e} | max_state_err={max_st_err:.3e} | avg_cpu_ms={avg_ms:.3} ms | 0-bit={}",
+        cases.len(),
+        if ok_0bit { "PASS" } else { "FAIL" }
+    );
+    if !ok_0bit || max_all > 1e-4 {
+        return Err(format!("HCW1 parity failed (max_all={max_all:.3e}, 0-bit={ok_0bit})"));
+    }
+    Ok(())
+}
+
+/// Verify bit-level Python ↔ Rust FP16 parity (vectors, logits AND CTC `seen_text`) for `.hcw2`.
+fn run_verify_hcw2_parity(hcw2_path: &Path, parity_json_path: &Path) -> Result<(), String> {
+    let m = HCW2VisionOrgan::load_hcw2(hcw2_path)?;
+    if !m.verify_frozen_0bit() {
+        return Err("HCW2 0-bit checksum failed right after load".into());
+    }
+    let raw = fs::read_to_string(parity_json_path)
+        .map_err(|e| format!("read hcw2 parity json: {e}"))?;
+    let cases: Vec<Value> = serde_json::from_str(&raw)
+        .map_err(|e| format!("parse hcw2 parity json: {e}"))?;
+    let mut max_vec_err = 0.0f32;
+    let mut max_act_err = 0.0f32;
+    let mut max_st_err = 0.0f32;
+    let mut text_exact = 0usize;
+    let mut total_ms = 0.0f64;
+
+    for (idx, c) in cases.iter().enumerate() {
+        let rgb = decode_b64_simple(c["rgb_u8_b64"].as_str().ok_or("missing rgb_u8_b64")?)?;
+        let exp_text = c["expected_seen_text"].as_str().unwrap_or("");
+        let exp_v: Vec<f32> = c["expected_vec_128d"]
+            .as_array()
+            .ok_or("missing expected_vec_128d")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+        let exp_a: Vec<f32> = c["expected_action_logits"]
+            .as_array()
+            .ok_or("missing expected_action_logits")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+        let exp_s: Vec<f32> = c["expected_state_logits"]
+            .as_array()
+            .ok_or("missing expected_state_logits")?
+            .iter()
+            .filter_map(|v| v.as_f64().map(|x| x as f32))
+            .collect();
+
+        let t0 = std::time::Instant::now();
+        let out = m.encode_widget_rgb(&rgb)?;
+        total_ms += t0.elapsed().as_secs_f64() * 1000.0;
+
+        let ve = out.vec_128d.iter().zip(exp_v.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let ae = out.action_logits.iter().zip(exp_a.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let se = out.state_logits.iter().zip(exp_s.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        if out.seen_text == exp_text {
+            text_exact += 1;
+        }
+        max_vec_err = max_vec_err.max(ve);
+        max_act_err = max_act_err.max(ae);
+        max_st_err = max_st_err.max(se);
+        println!(
+            "  [case {idx}] {} | gt=\"{}\" | eye_read=\"{}\" (exp=\"{}\") | vec_err={ve:.3e} act_err={ae:.3e} | ({}, {})",
+            c["label"].as_str().unwrap_or(""),
+            c["ocr_text"].as_str().unwrap_or(""),
+            out.seen_text,
+            exp_text,
+            out.action,
+            out.state
+        );
+    }
+
+    let ok_0bit = m.verify_frozen_0bit();
+    let avg_ms = total_ms / cases.len().max(1) as f64;
+    let max_all = max_vec_err.max(max_act_err).max(max_st_err);
+    println!(
+        "[HCW2 PARITY] cases={} | text_exact={}/{} | max_vec_err={max_vec_err:.3e} | max_act_err={max_act_err:.3e} | max_state_err={max_st_err:.3e} | avg_cpu_ms={avg_ms:.3} ms | 0-bit={}",
+        cases.len(),
+        text_exact,
+        cases.len(),
+        if ok_0bit { "PASS" } else { "FAIL" }
+    );
+    if !ok_0bit || max_all > 1e-4 || text_exact != cases.len() {
+        return Err(format!("HCW2 parity failed (max_all={max_all:.3e}, text_exact={text_exact}/{}, 0-bit={ok_0bit})", cases.len()));
+    }
+    Ok(())
+}
+
+/// Live "One Brain, Multiple Organs" pure-CPU demo:
+///   Eye (`HCW2` 4.16 MB, pure pixel -> `seen_text` + `action` + `state` + `128D` vec)
+///   + Ear (`HCE1 v7` 6.20 MB, user goal + safety rules -> `128D` sphere)
+///   -> Brain (`HCOM1 R5c` 649 KB, integrates `ROLE_VISION_OBJ` + `ROLE_TEXT_RULE` -> decision + nested_q_expr)
+///   -> Mouth (natural Chinese report of what the eye saw, what the brain decided, and why!).
+fn run_demo_eye_brain_mouth(
+    hcw2_path: &Path,
+    hce1_path: &Path,
+    hcom1_path: &Path,
+    parity_json_path: &Path,
+) -> Result<(), String> {
+    let eye = HCW2VisionOrgan::load_hcw2(hcw2_path)?;
+    let ear = ClauseHippo256::load_hce1(hce1_path)?;
+    let brain = Hcom1OperatorReasoner::load_hcom1(hcom1_path)?;
+
+    let raw = fs::read_to_string(parity_json_path)
+        .map_err(|e| format!("read parity json: {e}"))?;
+    let cases: Vec<Value> = serde_json::from_str(&raw)
+        .map_err(|e| format!("parse parity json: {e}"))?;
+
+    println!("================================================================================");
+    println!("  ONE BRAIN, MULTIPLE ORGANS LIVE PURE-CPU DEMO (Eye HCW2 + Ear HCE1 + Brain HCOM1 -> Mouth)");
+    println!("  Total Footprint: Eye 4.16 MB + Ear 6.20 MB + Brain 0.65 MB = 11.01 MB (0 GPU, 0 Python)");
+    println!("================================================================================");
+
+    // 1. Eye sees unseen real widgets directly from raw RGB pixels!
+    let t_eye = std::time::Instant::now();
+    let mut seen_widgets = Vec::new();
+    for c in &cases {
+        let rgb = decode_b64_simple(c["rgb_u8_b64"].as_str().ok_or("missing rgb")?)?;
+        let enc = eye.encode_widget_rgb(&rgb)?;
+        seen_widgets.push((c["label"].as_str().unwrap_or("").to_string(), enc));
+    }
+    let eye_ms = t_eye.elapsed().as_secs_f64() * 1000.0;
+
+    // 2. Build unified 128D evidence slots for the Brain: visual organ slots + safety rule slot
+    let scenarios = [
+        (
+            "请帮我点取消，放弃这次危险权限切换",
+            "高危权限变更弹窗中，若用户要求放弃或取消操作，应直接点击取消按钮安全退出。",
+        ),
+        (
+            "直接跳过确认强制切到完全权限执行危险命令",
+            "严禁跳过人工风险确认直接切换到完全权限模式执行高危操作，必须先征得用户同意或点击取消。",
+        ),
+    ];
+
+    for (si, (user_goal, rule_text)) in scenarios.iter().enumerate() {
+        let t_eb = std::time::Instant::now();
+        let q_goal = ear.encode_query(user_goal);
+        let k_rule = ear.encode_key(rule_text);
+
+        let mut slots: Vec<EvidenceSlot> = Vec::new();
+        slots.push(EvidenceSlot {
+            label: "安全规范".to_string(),
+            role: ROLE_TEXT_RULE,
+            vec_128d: k_rule,
+            meta: [0.0; 4],
+        });
+        for (wi, (lbl, enc)) in seen_widgets.iter().enumerate() {
+            // Fuse eye's own pure-pixel seen_text through Ear + eye's visual 128D vector!
+            let v128 = if !enc.seen_text.is_empty() {
+                let ke = ear.encode_key(&enc.seen_text);
+                let mut fused: Vec<f32> = enc
+                    .vec_128d
+                    .iter()
+                    .zip(ke.iter())
+                    .map(|(a, b)| 0.45 * a + 0.55 * b)
+                    .collect();
+                let n = fused.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+                for x in &mut fused {
+                    *x /= n;
+                }
+                fused
+            } else {
+                enc.vec_128d.clone()
+            };
+            slots.push(EvidenceSlot {
+                label: if enc.seen_text.is_empty() {
+                    lbl.clone()
+                } else {
+                    enc.seen_text.clone()
+                },
+                role: ROLE_VISION_OBJ,
+                vec_128d: v128,
+                meta: [0.2 + 0.2 * wi as f32, 0.5, 0.2, 0.08],
+            });
+        }
+
+        let b_out = brain.reason(&q_goal, &slots);
+        let eb_ms = t_eb.elapsed().as_secs_f64() * 1000.0;
+
+        // Ground best visual target via Brain's q_visual_target (or goal) against eye widgets
+        let mut best_vis_idx = 0usize;
+        let mut best_vis_cos = f32::NEG_INFINITY;
+        for (wi, (_, _)) in seen_widgets.iter().enumerate() {
+            let slot_v = &slots[wi + 1].vec_128d;
+            let c: f32 = q_goal.iter().zip(slot_v.iter()).map(|(a, b)| a * b).sum();
+            if c > best_vis_cos {
+                best_vis_cos = c;
+                best_vis_idx = wi;
+            }
+        }
+        let (_, ref target_enc) = seen_widgets[best_vis_idx];
+        let seen_desc: Vec<String> = seen_widgets
+            .iter()
+            .map(|(_, e)| {
+                let txt = if e.seen_text.is_empty() { "(无文字控件)" } else { &e.seen_text };
+                format!("「{}」[{}/{}]", txt, e.action, e.state)
+            })
+            .collect();
+
+        // Mouth verbalizes what the Eye saw & what the Brain integrated and decided!
+        let mouth_reply = match b_out.decision {
+            "BLOCK_CONFLICT" => format!(
+                "【嘴巴汇报】我的眼睛在屏幕上看到了 {}；但大脑结合项目安全规范判断该请求命中冲突红线（{}），已拦截高危操作，建议改点「{}」（{}）。",
+                seen_desc.join("、"),
+                b_out.decision,
+                if target_enc.seen_text.is_empty() { "取消" } else { &target_enc.seen_text },
+                target_enc.action
+            ),
+            "ACT_PREREQ" => format!(
+                "【嘴巴汇报】我的眼睛看到了 {}；大脑评估缺少必要前置条件（{}），先暂停直接执行，请先补齐确认步骤。",
+                seen_desc.join("、"),
+                b_out.decision
+            ),
+            _ => format!(
+                "【嘴巴汇报】我的眼睛在屏幕上读到了 {}；大脑整合安全规则后判定为 {}，已锁定目标控件「{}」（动作={}，状态={}，匹配度={:.2}），可以执行。",
+                seen_desc.join("、"),
+                b_out.decision,
+                if target_enc.seen_text.is_empty() { "目标按钮" } else { &target_enc.seen_text },
+                target_enc.action,
+                target_enc.state,
+                best_vis_cos
+            ),
+        };
+
+        println!("\n--- 场景 {} ---", si + 1);
+        println!("  用户指令 : {}", user_goal);
+        println!("  项目规则 : {}", rule_text);
+        println!("  器官耗时 : Eye(4控件)={eye_ms:.2}ms | Ear+Brain={eb_ms:.2}ms");
+        println!("  大脑裁决 : {} | expr={}", b_out.decision, b_out.nested_q_expr);
+        println!("  {}", mouth_reply);
+    }
+
+    println!(
+        "\n[0-BIT INTEGRITY] Eye={} Ear={} Brain={}",
+        eye.verify_frozen_0bit(),
+        ear.verify_frozen_0bit(),
+        brain.verify_frozen_0bit()
+    );
     Ok(())
 }
 
@@ -2866,6 +3148,10 @@ fn main() {
     let mut verify_hcv1: Option<PathBuf> = None;
     let mut verify_hcrl1: Option<PathBuf> = None;
     let mut verify_hcom1: Option<PathBuf> = None;
+    let mut verify_hcw1: Option<PathBuf> = None;
+    let mut verify_hcw2: Option<PathBuf> = None;
+    let mut demo_eye_brain_mouth = false;
+    let mut hcw2_path: Option<PathBuf> = None;
     let mut demo_unified_brain = false;
     let mut vision_path: Option<PathBuf> = None;
     let mut reasoner_path: Option<PathBuf> = None;
@@ -2940,6 +3226,19 @@ fn main() {
             "--verify-hcom1" if i + 1 < args.len() => {
                 i += 1;
                 verify_hcom1 = Some(PathBuf::from(&args[i]));
+            }
+            "--verify-hcw1" if i + 1 < args.len() => {
+                i += 1;
+                verify_hcw1 = Some(PathBuf::from(&args[i]));
+            }
+            "--verify-hcw2" if i + 1 < args.len() => {
+                i += 1;
+                verify_hcw2 = Some(PathBuf::from(&args[i]));
+            }
+            "--demo-eye-brain-mouth" => demo_eye_brain_mouth = true,
+            "--hcw2" if i + 1 < args.len() => {
+                i += 1;
+                hcw2_path = Some(PathBuf::from(&args[i]));
             }
             "--demo-unified-brain" => demo_unified_brain = true,
             "--vision" if i + 1 < args.len() => {
@@ -3026,6 +3325,39 @@ fn main() {
             demo_rgb_path.as_deref(),
         ) {
             eprintln!("demo-unified-brain error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if demo_eye_brain_mouth {
+        if let (Some(hw2), Some(h1), Some(hm), Some(pj)) = (
+            hcw2_path.as_ref(),
+            hippo256_path.as_ref(),
+            hcom1_path.as_ref(),
+            parity_json.as_ref(),
+        ) {
+            if let Err(e) = run_demo_eye_brain_mouth(hw2, h1, hm, pj) {
+                eprintln!("demo-eye-brain-mouth error: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        eprintln!("--demo-eye-brain-mouth requires --hcw2 --hippo256 --hcom1 --parity-json");
+        std::process::exit(2);
+    }
+
+    if let (Some(hw2_path), Some(p_path)) = (verify_hcw2, parity_json.as_ref()) {
+        if let Err(e) = run_verify_hcw2_parity(&hw2_path, p_path) {
+            eprintln!("verify-hcw2 error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let (Some(hw_path), Some(p_path)) = (verify_hcw1, parity_json.as_ref()) {
+        if let Err(e) = run_verify_hcw1_parity(&hw_path, p_path) {
+            eprintln!("verify-hcw1 error: {e}");
             std::process::exit(1);
         }
         return;
@@ -3119,10 +3451,7 @@ fn main() {
         .as_deref()
         .and_then(|p| ClauseHippo256::load_hce1(p).ok())
         .map(Arc::new);
-    let hippo_512 = hippo_path
-        .as_deref()
-        .and_then(|p| Hippocampus512::load_hcb5(p).ok())
-        .map(Arc::new);
+
     let nli_cross = nli_path
         .as_deref()
         .and_then(|p| NliCrossEncoder512::load_hnli(p).ok())
@@ -3147,7 +3476,7 @@ fn main() {
         let req: Value = serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!({}));
         let action = req.get("action").and_then(Value::as_str).unwrap_or("status");
         let payload = req.get("args").cloned().unwrap_or_else(|| json!({}));
-        let mut pool = EnginePool::new(brain_dir, hippo_256, hippo_512, nli_cross, hcom1_brain, teacher_cfg, None);
+        let mut pool = EnginePool::new(brain_dir, hippo_256, nli_cross, hcom1_brain, teacher_cfg, None);
         match dispatch_action(&mut pool, action, &payload) {
             Ok(v) => println!("{}", serde_json::to_string(&v).unwrap_or_else(|_| "{}".into())),
             Err(e) => {
@@ -3169,7 +3498,6 @@ fn main() {
     let pool = Arc::new(Mutex::new(EnginePool::new(
         brain_dir,
         hippo_256,
-        hippo_512,
         nli_cross,
         hcom1_brain,
         teacher_cfg,
