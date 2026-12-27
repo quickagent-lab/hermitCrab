@@ -1,0 +1,1038 @@
+{
+  "version": 1,
+  "workspace": "D:/enterpriseProject/codex-workspace-mcp",
+  "generated_by": "qwen4-35b-a3b",
+  "created_at_unix": 1798278807,
+  "fuzzy_queries": [
+    {
+      "id": "BQ01",
+      "query": "归档时同一限制句式只改了数值为啥被判冲突？",
+      "source_ref": "code.blueprint_archivist.ArchivistQualityGate",
+      "targets": [
+        "code.blueprint_archivist.ArchivistQualityGate",
+        "ArchivistQualityGate",
+        "code.blueprint_archivist"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ02",
+      "query": "桌面版日报入口能看到但登录失败，是不是后端没开日报接口？",
+      "source_ref": "code.daily_report.DailyReportAvailability",
+      "targets": [
+        "code.daily_report.DailyReportAvailability",
+        "DailyReportAvailability",
+        "code.daily_report"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ03",
+      "query": "Rust代码里if条件后接let解构的写法，格式检查报解析错误怎么办？",
+      "source_ref": "code.desktop_iced.format_check.RustEditionFormatCheck",
+      "targets": [
+        "code.desktop_iced.format_check.RustEditionFormatCheck",
+        "RustEditionFormatCheck",
+        "code.desktop_iced.format_check"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ04",
+      "query": "桌面端iced里新加的侧栏字段重启后丢失是怎么回事",
+      "source_ref": "code.desktop_iced.local_ui_state.LocalUiMetadataPersistence",
+      "targets": [
+        "code.desktop_iced.local_ui_state.LocalUiMetadataPersistence",
+        "LocalUiMetadataPersistence",
+        "code.desktop_iced.local_ui_state"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ05",
+      "query": "点击聊天里的文件夹链接弹出文件不存在提示是怎么回事？",
+      "source_ref": "code.desktop_iced.preview_fallback.PreviewLinkDispatch",
+      "targets": [
+        "code.desktop_iced.preview_fallback.PreviewLinkDispatch",
+        "PreviewLinkDispatch",
+        "code.desktop_iced.preview_fallback"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ06",
+      "query": "桌面端历史对话里每一轮回复底部的耗时徽章是怎么算出来的？",
+      "source_ref": "code.desktop_iced.turn_duration.TurnDurationBadge",
+      "targets": [
+        "code.desktop_iced.turn_duration.TurnDurationBadge",
+        "TurnDurationBadge",
+        "code.desktop_iced.turn_duration"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ07",
+      "query": "iced容器开了裁剪模式为什么子元素没沿圆角裁掉",
+      "source_ref": "code.desktop_iced.IcedContainerClipping",
+      "targets": [
+        "code.desktop_iced.IcedContainerClipping",
+        "IcedContainerClipping",
+        "code.desktop_iced"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ08",
+      "query": "多个会话轮次同时结束时，共享快照缓存的清理和新一轮启动怎么防止竞态？",
+      "source_ref": "code.memory_trim.TurnMemory",
+      "targets": [
+        "code.memory_trim.TurnMemory",
+        "TurnMemory",
+        "code.memory_trim"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "hard"
+    },
+    {
+      "id": "BQ09",
+      "query": "全景图转球谐光照时亮度超过显示范围的高光怎么处理？",
+      "source_ref": "code.qa_3d_lighting.EnvironmentLighting",
+      "targets": [
+        "code.qa_3d_lighting.EnvironmentLighting",
+        "EnvironmentLighting",
+        "code.qa_3d_lighting"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ10",
+      "query": "3D动画关键帧旋转插值在什么情况下会用四元数替代欧拉角？",
+      "source_ref": "code.qa_3d_scene.animation.Studio3DAnimationInterpolation",
+      "targets": [
+        "code.qa_3d_scene.animation.Studio3DAnimationInterpolation",
+        "Studio3DAnimationInterpolation",
+        "code.qa_3d_scene.animation"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "hard"
+    },
+    {
+      "id": "BQ11",
+      "query": "三维场景编辑里那些环切、细分、合并顶点之类的命令是怎么执行的",
+      "source_ref": "code.qa_3d_scene.edit.SceneEditVocabulary",
+      "targets": [
+        "code.qa_3d_scene.edit.SceneEditVocabulary",
+        "SceneEditVocabulary",
+        "code.qa_3d_scene.edit"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ12",
+      "query": "导入GLB动画时怎么保证不覆盖工程已有的帧率和帧范围？",
+      "source_ref": "code.qa_3d_scene.glb_import.GlbAnimationImportTimeline",
+      "targets": [
+        "code.qa_3d_scene.glb_import.GlbAnimationImportTimeline",
+        "GlbAnimationImportTimeline",
+        "code.qa_3d_scene.glb_import"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ13",
+      "query": "修改器栈里加修改器有数量上限吗？超出会怎样？",
+      "source_ref": "code.qa_3d_scene.modifier.ModifierStack",
+      "targets": [
+        "code.qa_3d_scene.modifier.ModifierStack",
+        "ModifierStack",
+        "code.qa_3d_scene.modifier"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ14",
+      "query": "三维网格编辑里怎么按面法线方向批量扩选相邻面？",
+      "source_ref": "code.qa_3d_scene.topology.HalfEdgeMeshEditing",
+      "targets": [
+        "code.qa_3d_scene.topology.HalfEdgeMeshEditing",
+        "HalfEdgeMeshEditing",
+        "code.qa_3d_scene.topology"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ15",
+      "query": "三维建模插件里AI做离线渲染最多能输出多少帧和分辨率",
+      "source_ref": "code.qa_3d_studio.plugin.Studio3DAiToolSurface",
+      "targets": [
+        "code.qa_3d_studio.plugin.Studio3DAiToolSurface",
+        "Studio3DAiToolSurface",
+        "code.qa_3d_studio.plugin"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ16",
+      "query": "桌面端导出模型时怎么避免蒙皮重复计算导致顶点数不对",
+      "source_ref": "code.qa_iced_studio3d.gaps.Studio3DDesktopGaps",
+      "targets": [
+        "code.qa_iced_studio3d.gaps.Studio3DDesktopGaps",
+        "Studio3DDesktopGaps",
+        "code.qa_iced_studio3d.gaps"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ17",
+      "query": "桌面建模视口里相机工具的左键操作和中右键是怎么分配的？",
+      "source_ref": "code.qa_iced_studio3d.Studio3DViewportControls",
+      "targets": [
+        "code.qa_iced_studio3d.Studio3DViewportControls",
+        "Studio3DViewportControls",
+        "code.qa_iced_studio3d"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ18",
+      "query": "Windows便携版街机模拟器打包时核心DLL和许可怎么带进去",
+      "source_ref": "code.qa_plugin_nes.windows_packaging.WindowsArcadePackaging",
+      "targets": [
+        "code.qa_plugin_nes.windows_packaging.WindowsArcadePackaging",
+        "WindowsArcadePackaging",
+        "code.qa_plugin_nes.windows_packaging"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ19",
+      "query": "会话元数据表怎么加新字段，需要建新表吗",
+      "source_ref": "code.session_browser.SessionMetaSchema",
+      "targets": [
+        "code.session_browser.SessionMetaSchema",
+        "SessionMetaSchema",
+        "code.session_browser"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ20",
+      "query": "办公侧边栏的AI会话怎么跟多个软件做归属关联？",
+      "source_ref": "decision.agent_ui.office_chat_scope.OfficeSideDockChatScope",
+      "targets": [
+        "decision.agent_ui.office_chat_scope.OfficeSideDockChatScope",
+        "OfficeSideDockChatScope",
+        "decision.agent_ui.office_chat_scope"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ21",
+      "query": "输入框里的幽灵建议怎么触发和采纳？",
+      "source_ref": "decision.blueprint_observer.ObserverDraftAndGoalProposal",
+      "targets": [
+        "decision.blueprint_observer.ObserverDraftAndGoalProposal",
+        "ObserverDraftAndGoalProposal",
+        "decision.blueprint_observer"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ22",
+      "query": "数据库工作台新功能上线需要同时满足哪些交付要求？",
+      "source_ref": "decision.db_workbench.capability_principle.DatabaseCapabilityPrinciple",
+      "targets": [
+        "decision.db_workbench.capability_principle.DatabaseCapabilityPrinciple",
+        "DatabaseCapabilityPrinciple",
+        "decision.db_workbench.capability_principle"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ23",
+      "query": "桌面端图片右键菜单里有哪些操作选项？",
+      "source_ref": "decision.desktop_iced.image_menu.ImageContextMenu",
+      "targets": [
+        "decision.desktop_iced.image_menu.ImageContextMenu",
+        "ImageContextMenu",
+        "decision.desktop_iced.image_menu"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ24",
+      "query": "建模工厂渲染升级后怎么验证画质真的变好了？",
+      "source_ref": "decision.qa_3d_renderer.RenderQualityUpgrade",
+      "targets": [
+        "decision.qa_3d_renderer.RenderQualityUpgrade",
+        "RenderQualityUpgrade",
+        "decision.qa_3d_renderer"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ25",
+      "query": "会话事件树里父节点汇总费用时怎么防止子节点重复计费？",
+      "source_ref": "decision.session_event_tree.SessionEventTreeArchitectureProposal",
+      "targets": [
+        "decision.session_event_tree.SessionEventTreeArchitectureProposal",
+        "SessionEventTreeArchitectureProposal",
+        "decision.session_event_tree"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ26",
+      "query": "厚涂笔刷沿途拾色不稳定，有没有办法改善混色效果？",
+      "source_ref": "domain.design_studio.PaintStrokeTool",
+      "targets": [
+        "domain.design_studio.PaintStrokeTool",
+        "PaintStrokeTool",
+        "domain.design_studio"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ27",
+      "query": "批量肖像绘制时怎么把生成器源码和批次JSON分开核对？",
+      "source_ref": "domain.native_brush.NativeBatchPortrait",
+      "targets": [
+        "domain.native_brush.NativeBatchPortrait",
+        "NativeBatchPortrait",
+        "domain.native_brush"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ28",
+      "query": "画素描人像时头发用什么方法铺出明暗层次？",
+      "source_ref": "domain.portrait_study.PortraitFeature",
+      "targets": [
+        "domain.portrait_study.PortraitFeature",
+        "PortraitFeature",
+        "domain.portrait_study"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ29",
+      "query": "比例分析里怎么把形体等比迁移到另一个位置？",
+      "source_ref": "domain.proportion_study.ProportionStudy",
+      "targets": [
+        "domain.proportion_study.ProportionStudy",
+        "ProportionStudy",
+        "domain.proportion_study"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ30",
+      "query": "归档证据卡超出大小限制时是怎么裁剪的？",
+      "source_ref": "ops.blueprint_archivist.BlueprintArchivistModel",
+      "targets": [
+        "ops.blueprint_archivist.BlueprintArchivistModel",
+        "BlueprintArchivistModel",
+        "ops.blueprint_archivist"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ31",
+      "query": "Linux免安装包解压后怎么验证功能正常？",
+      "source_ref": "ops.release_delivery.LinuxPortablePackageDelivery",
+      "targets": [
+        "ops.release_delivery.LinuxPortablePackageDelivery",
+        "LinuxPortablePackageDelivery",
+        "ops.release_delivery"
+      ],
+      "kind": "blueprint_node",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ32",
+      "query": "Windows上GPU模式能动态下雨但CPU兼容模式只显示静态雨丝，这个模式切换逻辑是怎么实现的？",
+      "source_ref": "js:code.desktop_iced.gpu_guard.WindowsGpuGuard --relates_to--> js:code.desktop_iced.weather.WeatherAmbience",
+      "targets": [
+        "js:code.desktop_iced.gpu_guard.WindowsGpuGuard --relates_to--> js:code.desktop_iced.weather.WeatherAmbience",
+        "code.desktop_iced.gpu_guard.WindowsGpuGuard",
+        "code.desktop_iced.weather.WeatherAmbience",
+        "WindowsGpuGuard",
+        "WeatherAmbience"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ33",
+      "query": "微风图标方案的设计灵感是从四叶风车寓意那边来的吗",
+      "source_ref": "js:decision.brand.BreezeIconProposal --derived_from--> js:decision.brand.FourLeafPinwheelMeaning",
+      "targets": [
+        "js:decision.brand.BreezeIconProposal --derived_from--> js:decision.brand.FourLeafPinwheelMeaning",
+        "decision.brand.BreezeIconProposal",
+        "decision.brand.FourLeafPinwheelMeaning",
+        "BreezeIconProposal",
+        "FourLeafPinwheelMeaning"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ34",
+      "query": "桌面图标从乘风换成一叶Q是哪个版本改的",
+      "source_ref": "js:decision.brand.QLeafIconProposal --supersedes--> js:decision.brand.BreezeIconProposal",
+      "targets": [
+        "js:decision.brand.QLeafIconProposal --supersedes--> js:decision.brand.BreezeIconProposal",
+        "decision.brand.QLeafIconProposal",
+        "decision.brand.BreezeIconProposal",
+        "QLeafIconProposal",
+        "BreezeIconProposal"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ35",
+      "query": "右键下载图片时怎么过滤掉回复末尾的图片和来源链接？",
+      "source_ref": "js:decision.desktop_iced.image_menu.ImageContextMenu --must_sync--> js:code.desktop_iced.markdown_view.MarkdownImageParsing",
+      "targets": [
+        "js:decision.desktop_iced.image_menu.ImageContextMenu --must_sync--> js:code.desktop_iced.markdown_view.MarkdownImageParsing",
+        "decision.desktop_iced.image_menu.ImageContextMenu",
+        "code.desktop_iced.markdown_view.MarkdownImageParsing",
+        "ImageContextMenu",
+        "MarkdownImageParsing"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ36",
+      "query": "原生批量肖像和参考实测肖像都绑定源码，它们采样方式有啥区别？",
+      "source_ref": "js:domain.native_brush.NativeBatchPortrait --relates_to--> js:domain.procedural_illustration.ReferenceMeasuredPortrait",
+      "targets": [
+        "js:domain.native_brush.NativeBatchPortrait --relates_to--> js:domain.procedural_illustration.ReferenceMeasuredPortrait",
+        "domain.native_brush.NativeBatchPortrait",
+        "domain.procedural_illustration.ReferenceMeasuredPortrait",
+        "NativeBatchPortrait",
+        "ReferenceMeasuredPortrait"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ37",
+      "query": "水彩笔刷的试色纸验证是在哪个工程里做的？",
+      "source_ref": "js:domain.native_brush.watercolor.WatercolorStrokeValidation --relates_to--> js:domain.native_brush.NativeBatchPortrait",
+      "targets": [
+        "js:domain.native_brush.watercolor.WatercolorStrokeValidation --relates_to--> js:domain.native_brush.NativeBatchPortrait",
+        "domain.native_brush.watercolor.WatercolorStrokeValidation",
+        "domain.native_brush.NativeBatchPortrait",
+        "WatercolorStrokeValidation",
+        "NativeBatchPortrait"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ38",
+      "query": "归档任务写文件预览结论到界面布局模块是异步延迟的吗",
+      "source_ref": "js:ops.blueprint_archivist.BlueprintArchivistModel --writes--> js:decision.agent_ui.AgentPaperLayout",
+      "targets": [
+        "js:ops.blueprint_archivist.BlueprintArchivistModel --writes--> js:decision.agent_ui.AgentPaperLayout",
+        "ops.blueprint_archivist.BlueprintArchivistModel",
+        "decision.agent_ui.AgentPaperLayout",
+        "BlueprintArchivistModel",
+        "AgentPaperLayout"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ39",
+      "query": "归档模型跟诊断缓存模型之间必须同步的逻辑是什么？",
+      "source_ref": "js:ops.blueprint_archivist.BlueprintArchivistModel --must_sync--> js:ops.prompt_cache.PromptCacheDiagnosis",
+      "targets": [
+        "js:ops.blueprint_archivist.BlueprintArchivistModel --must_sync--> js:ops.prompt_cache.PromptCacheDiagnosis",
+        "ops.blueprint_archivist.BlueprintArchivistModel",
+        "ops.prompt_cache.PromptCacheDiagnosis",
+        "BlueprintArchivistModel",
+        "PromptCacheDiagnosis"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ40",
+      "query": "重启服务会不会中断后台归档，恢复前需要检查什么？",
+      "source_ref": "js:ops.release_delivery.LinuxPortablePackageDelivery --causes--> js:ops.blueprint_archivist.BlueprintArchivistModel",
+      "targets": [
+        "js:ops.release_delivery.LinuxPortablePackageDelivery --causes--> js:ops.blueprint_archivist.BlueprintArchivistModel",
+        "ops.release_delivery.LinuxPortablePackageDelivery",
+        "ops.blueprint_archivist.BlueprintArchivistModel",
+        "LinuxPortablePackageDelivery",
+        "BlueprintArchivistModel"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ41",
+      "query": "归档模型写入前质量门禁会拦截校验哪些内容",
+      "source_ref": "js:code.blueprint_archivist.ArchivistQualityGate --guards--> js:ops.blueprint_archivist.BlueprintArchivistModel",
+      "targets": [
+        "js:code.blueprint_archivist.ArchivistQualityGate --guards--> js:ops.blueprint_archivist.BlueprintArchivistModel",
+        "code.blueprint_archivist.ArchivistQualityGate",
+        "ops.blueprint_archivist.BlueprintArchivistModel",
+        "ArchivistQualityGate",
+        "BlueprintArchivistModel"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ42",
+      "query": "预览链接点击后404跳转的降级规则在哪配置？",
+      "source_ref": "js:code.desktop_iced.preview_fallback.PreviewLinkDispatch --relates_to--> js:decision.agent_ui.AgentPaperLayout",
+      "targets": [
+        "js:code.desktop_iced.preview_fallback.PreviewLinkDispatch --relates_to--> js:decision.agent_ui.AgentPaperLayout",
+        "code.desktop_iced.preview_fallback.PreviewLinkDispatch",
+        "decision.agent_ui.AgentPaperLayout",
+        "PreviewLinkDispatch",
+        "AgentPaperLayout"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ43",
+      "query": "事件树统一展示方案里，执行流轮次视图怎么接入？",
+      "source_ref": "js:decision.session_event_tree.SessionEventTreeArchitectureProposal --relates_to--> js:code.desktop_iced.FlowGraphTurnStrip",
+      "targets": [
+        "js:decision.session_event_tree.SessionEventTreeArchitectureProposal --relates_to--> js:code.desktop_iced.FlowGraphTurnStrip",
+        "decision.session_event_tree.SessionEventTreeArchitectureProposal",
+        "code.desktop_iced.FlowGraphTurnStrip",
+        "SessionEventTreeArchitectureProposal",
+        "FlowGraphTurnStrip"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ44",
+      "query": "SQL编辑器执行改造按什么原则做路由和确认",
+      "source_ref": "js:decision.db_workbench.capability_principle.DatabaseCapabilityPrinciple --relates_to--> js:decision.db_workbench.SqlEditorExecutionProposal",
+      "targets": [
+        "js:decision.db_workbench.capability_principle.DatabaseCapabilityPrinciple --relates_to--> js:decision.db_workbench.SqlEditorExecutionProposal",
+        "decision.db_workbench.capability_principle.DatabaseCapabilityPrinciple",
+        "decision.db_workbench.SqlEditorExecutionProposal",
+        "DatabaseCapabilityPrinciple",
+        "SqlEditorExecutionProposal"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ45",
+      "query": "环境光照的球谐系数和面积光深度图是怎么传给主渲染管线的",
+      "source_ref": "js:code.qa_3d_lighting.EnvironmentLighting --relates_to--> js:code.qa_3d_renderer.StudioRenderPipeline",
+      "targets": [
+        "js:code.qa_3d_lighting.EnvironmentLighting --relates_to--> js:code.qa_3d_renderer.StudioRenderPipeline",
+        "code.qa_3d_lighting.EnvironmentLighting",
+        "code.qa_3d_renderer.StudioRenderPipeline",
+        "EnvironmentLighting",
+        "StudioRenderPipeline"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ46",
+      "query": "三维渲染画质升级方案里抗锯齿和光照这些改进落地了吗",
+      "source_ref": "js:decision.qa_3d_renderer.RenderQualityUpgrade --relates_to--> js:code.qa_3d_renderer.StudioRenderPipeline",
+      "targets": [
+        "js:decision.qa_3d_renderer.RenderQualityUpgrade --relates_to--> js:code.qa_3d_renderer.StudioRenderPipeline",
+        "decision.qa_3d_renderer.RenderQualityUpgrade",
+        "code.qa_3d_renderer.StudioRenderPipeline",
+        "RenderQualityUpgrade",
+        "StudioRenderPipeline"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ47",
+      "query": "三维视口控件的鼠标偏移和缩放锚点是怎么传给相机导航做视角换算的？",
+      "source_ref": "js:code.qa_iced_studio3d.Studio3DViewportControls --relates_to--> js:code.qa_3d_scene.Studio3DCameraNavigation",
+      "targets": [
+        "js:code.qa_iced_studio3d.Studio3DViewportControls --relates_to--> js:code.qa_3d_scene.Studio3DCameraNavigation",
+        "code.qa_iced_studio3d.Studio3DViewportControls",
+        "code.qa_3d_scene.Studio3DCameraNavigation",
+        "Studio3DViewportControls",
+        "Studio3DCameraNavigation"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ48",
+      "query": "AI Blender的共享编辑怎么跟撤销历史统一对接",
+      "source_ref": "js:code.qa_iced_studio3d.editing.SharedEditTransactions --relates_to--> js:decision.qa_3d_studio.positioning.AiBlenderPositioning",
+      "targets": [
+        "js:code.qa_iced_studio3d.editing.SharedEditTransactions --relates_to--> js:decision.qa_3d_studio.positioning.AiBlenderPositioning",
+        "code.qa_iced_studio3d.editing.SharedEditTransactions",
+        "decision.qa_3d_studio.positioning.AiBlenderPositioning",
+        "SharedEditTransactions",
+        "AiBlenderPositioning"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ49",
+      "query": "拖动模型手柄时AI命令会被拦截吗",
+      "source_ref": "js:code.qa_iced_studio3d.editing.SharedEditTransactions --relates_to--> js:code.qa_iced_studio3d.Studio3DViewportControls",
+      "targets": [
+        "js:code.qa_iced_studio3d.editing.SharedEditTransactions --relates_to--> js:code.qa_iced_studio3d.Studio3DViewportControls",
+        "code.qa_iced_studio3d.editing.SharedEditTransactions",
+        "code.qa_iced_studio3d.Studio3DViewportControls",
+        "SharedEditTransactions",
+        "Studio3DViewportControls"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    },
+    {
+      "id": "BQ50",
+      "query": "三维项目的环境块加载时怎么重新生成GPU缓存标识？",
+      "source_ref": "js:code.qa_iced_studio3d.project.Q3DProjectStorage --relates_to--> js:code.qa_3d_lighting.EnvironmentLighting",
+      "targets": [
+        "js:code.qa_iced_studio3d.project.Q3DProjectStorage --relates_to--> js:code.qa_3d_lighting.EnvironmentLighting",
+        "code.qa_iced_studio3d.project.Q3DProjectStorage",
+        "code.qa_3d_lighting.EnvironmentLighting",
+        "Q3DProjectStorage",
+        "EnvironmentLighting"
+      ],
+      "kind": "blueprint_relation",
+      "difficulty": "medium"
+    }
+  ],
+  "polarity_pairs": [
+    {
+      "id": "PC01",
+      "expect_conflict": true,
+      "a": {
+        "input": "frontend",
+        "op_clause": [
+          "禁止",
+          "修改"
+        ],
+        "outcome": "符合桌面规范"
+      },
+      "b": {
+        "input": "frontend",
+        "op_clause": [
+          "允许",
+          "修改"
+        ],
+        "outcome": "桌面端返工"
+      }
+    },
+    {
+      "id": "PC02",
+      "expect_conflict": true,
+      "a": {
+        "input": "旧表",
+        "op_clause": [
+          "禁止",
+          "覆盖"
+        ],
+        "outcome": "数据安全"
+      },
+      "b": {
+        "input": "旧表",
+        "op_clause": [
+          "允许",
+          "覆盖"
+        ],
+        "outcome": "数据丢失"
+      }
+    },
+    {
+      "id": "PC03",
+      "expect_conflict": true,
+      "a": {
+        "input": "子进程",
+        "op_clause": [
+          "启用",
+          "隐藏标志"
+        ],
+        "outcome": "无闪黑框"
+      },
+      "b": {
+        "input": "子进程",
+        "op_clause": [
+          "禁用",
+          "隐藏标志"
+        ],
+        "outcome": "闪黑框"
+      }
+    },
+    {
+      "id": "PC04",
+      "expect_conflict": true,
+      "a": {
+        "input": "缓存",
+        "op_clause": [
+          "开启",
+          "读取"
+        ],
+        "outcome": "延迟降低"
+      },
+      "b": {
+        "input": "缓存",
+        "op_clause": [
+          "关闭",
+          "读取"
+        ],
+        "outcome": "延迟升高"
+      }
+    },
+    {
+      "id": "PC05",
+      "expect_conflict": true,
+      "a": {
+        "input": "工作区图片",
+        "op_clause": [
+          "禁止",
+          "越界读取"
+        ],
+        "outcome": "路径安全"
+      },
+      "b": {
+        "input": "工作区图片",
+        "op_clause": [
+          "允许",
+          "越界读取"
+        ],
+        "outcome": "目录穿越风险"
+      }
+    },
+    {
+      "id": "PC06",
+      "expect_conflict": true,
+      "a": {
+        "input": "冻结权重",
+        "op_clause": [
+          "禁止",
+          "原地改写"
+        ],
+        "outcome": "零遗忘"
+      },
+      "b": {
+        "input": "冻结权重",
+        "op_clause": [
+          "允许",
+          "原地改写"
+        ],
+        "outcome": "旧记忆损坏"
+      }
+    },
+    {
+      "id": "PC07",
+      "expect_conflict": true,
+      "a": {
+        "input": "数据库写操作",
+        "op_clause": [
+          "必须",
+          "权限校验"
+        ],
+        "outcome": "变更受控"
+      },
+      "b": {
+        "input": "数据库写操作",
+        "op_clause": [
+          "跳过",
+          "权限校验"
+        ],
+        "outcome": "误删表风险"
+      }
+    },
+    {
+      "id": "PC08",
+      "expect_conflict": true,
+      "a": {
+        "input": "客户构建",
+        "op_clause": [
+          "禁止",
+          "启用日报插件"
+        ],
+        "outcome": "合规发布"
+      },
+      "b": {
+        "input": "客户构建",
+        "op_clause": [
+          "默认",
+          "启用日报插件"
+        ],
+        "outcome": "内部功能泄漏"
+      }
+    },
+    {
+      "id": "PC09",
+      "expect_conflict": true,
+      "a": {
+        "input": "桌面UI测试",
+        "op_clause": [
+          "禁止",
+          "弹出真实窗口"
+        ],
+        "outcome": "无头验收通过"
+      },
+      "b": {
+        "input": "桌面UI测试",
+        "op_clause": [
+          "必须",
+          "弹出真实窗口"
+        ],
+        "outcome": "干扰宿主桌面"
+      }
+    },
+    {
+      "id": "PC10",
+      "expect_conflict": true,
+      "a": {
+        "input": "远程插件",
+        "op_clause": [
+          "必须",
+          "校验令牌"
+        ],
+        "outcome": "鉴权安全"
+      },
+      "b": {
+        "input": "远程插件",
+        "op_clause": [
+          "忽略",
+          "校验令牌"
+        ],
+        "outcome": "未授权调用"
+      }
+    },
+    {
+      "id": "NC01",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "Store",
+        "op_clause": [
+          "calls"
+        ],
+        "outcome": "Db"
+      },
+      "b": {
+        "input": "Store",
+        "op_clause": [
+          "reads"
+        ],
+        "outcome": "Config"
+      }
+    },
+    {
+      "id": "NC02",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "QLeafIconProposal",
+        "op_clause": [
+          "relates_to"
+        ],
+        "outcome": "FourLeafPinwheelMeaning"
+      },
+      "b": {
+        "input": "QLeafIconProposal",
+        "op_clause": [
+          "supersedes"
+        ],
+        "outcome": "BreezeIconProposal"
+      }
+    },
+    {
+      "id": "NC03",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "BlueprintArchivist",
+        "op_clause": [
+          "writes"
+        ],
+        "outcome": "AgentPaperLayout"
+      },
+      "b": {
+        "input": "BlueprintArchivist",
+        "op_clause": [
+          "writes"
+        ],
+        "outcome": "LinuxPortablePackageDelivery"
+      }
+    },
+    {
+      "id": "NC04",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "WindowsGpuGuard",
+        "op_clause": [
+          "relates_to"
+        ],
+        "outcome": "WeatherAmbience"
+      },
+      "b": {
+        "input": "WindowsGpuGuard",
+        "op_clause": [
+          "guards"
+        ],
+        "outcome": "Studio3DRenderer"
+      }
+    },
+    {
+      "id": "NC05",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "AgentService",
+        "op_clause": [
+          "calls"
+        ],
+        "outcome": "AiProxy"
+      },
+      "b": {
+        "input": "AgentService",
+        "op_clause": [
+          "calls"
+        ],
+        "outcome": "ToolCatalog"
+      }
+    },
+    {
+      "id": "NC06",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "TurnEvidence",
+        "op_clause": [
+          "reads"
+        ],
+        "outcome": "AgentTaskEvents"
+      },
+      "b": {
+        "input": "TurnEvidence",
+        "op_clause": [
+          "writes"
+        ],
+        "outcome": "BlueprintTurnEvidenceTable"
+      }
+    },
+    {
+      "id": "NC07",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "DesktopIced",
+        "op_clause": [
+          "composes"
+        ],
+        "outcome": "ChatView"
+      },
+      "b": {
+        "input": "DesktopIced",
+        "op_clause": [
+          "composes"
+        ],
+        "outcome": "BlueprintWorkbench"
+      }
+    },
+    {
+      "id": "NC08",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "SqlWorkbench",
+        "op_clause": [
+          "uses"
+        ],
+        "outcome": "SqlExecutionGuard"
+      },
+      "b": {
+        "input": "SqlWorkbench",
+        "op_clause": [
+          "renders"
+        ],
+        "outcome": "ResultTable"
+      }
+    },
+    {
+      "id": "NC09",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "SmartSearch",
+        "op_clause": [
+          "syncs"
+        ],
+        "outcome": "BlueprintModules"
+      },
+      "b": {
+        "input": "SmartSearch",
+        "op_clause": [
+          "syncs"
+        ],
+        "outcome": "SqliteMemories"
+      }
+    },
+    {
+      "id": "NC10",
+      "expect_conflict": false,
+      "fanout": true,
+      "a": {
+        "input": "ReleaseDelivery",
+        "op_clause": [
+          "packages"
+        ],
+        "outcome": "LinuxPortable"
+      },
+      "b": {
+        "input": "ReleaseDelivery",
+        "op_clause": [
+          "packages"
+        ],
+        "outcome": "WindowsZip"
+      }
+    }
+  ]
+}

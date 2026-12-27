@@ -1,0 +1,23 @@
+# 交接记录 · QuickAgent 进程内 `qa-hermitcrab` + `201 Qwen4` 自问自答闭环
+
+> **日期**：2026-12-26
+
+## 已验证事实
+
+1. **进程内挂载**：`D:\enterpriseProject\codex-workspace-mcp\crates\qa-hermitcrab` 已以 Rust crate（feature `experimental-smart-search`）直接编进 `quickagent-iced.exe`（`PID 13712`，`14:28:54` 编译版），返回 `engine: "hermitcrab-rust-inprocess"`、`transport: "in-process"`（无独立 `.exe` 子进程）。
+2. **老师配置生效**：`teacher: { enabled: true, mode: "ask_when_uncertain", model: "qwen4-35b-a3b" }`，直连 `http://10.10.10.201:12891/v1`（`max_model_len: 262144`，AWQ-4bit TP=2）。
+3. **初始化与实弹闭环（`codex-workspace-mcp` 工作区）**：
+   - 持久化库：`C:\Users\Admin\AppData\Roaming\QuickAgent\smart_search_brain\ws_cee809ca1125.sqlite`（SQLite WAL）。
+   - `smart_search.train_from_blueprint` 耗时 `1.19s`：同步 `78` 模块 / `64` 关系（`active_records=142`, `clauses=1025`, `trajectories=64`, `vocab_size=17999`, `online_train_steps=22680`）。
+   - 自信题（`软件图标为什么放弃了乘风改用一叶`）：`1.76ms`，`confident=true`，Top-1 `QLeafIconProposal --supersedes--> BreezeIconProposal`（0 老师调用）。
+   - 生词题（`没有独显的机器上，下雨动效怎么降级显示`）：首次 `1.66ms`、`confident=false`（`ambiguous_top2`, `oov=["独显"]`），自动入队 `tq:325e4ff0634f` → 后台 worker 调 `201 Qwen4` 自验通过落盘（`status='learned'`, `active_records=143`, `online_train_steps=24120`, `trajectories=66`）→ 复查 `1.63ms`、`confident=true`、Top-1 `code.desktop_iced.gpu_guard.WindowsGpuGuard`（`score=20.05`），并推出 `独显→软件渲染模式 (cos=0.742)`、`下雨动效→WeatherAmbience 环境光降级 (cos=0.749)`。
+   - 空库安全拦截：初始化前入队的 `tq:b97d9dcaa06f` 被正确标为 `rejected`（未污染库）。
+4. **独立 `--teacher-bench` 复核（临时目录，未碰正式库）**：
+   - 补课前 `Top-1=8/12, Top-3=11/12`（自主举手 `6/12`）；`201 Qwen4` `6/6` 合法 JSON（均 `807ms`），通过 `4` / 拒收 `2`（`Q02/Q04`）/ 回退 `0`；
+   - 补课后原蓝图 `Top-3=12/12`、全库 `Top-1=10/12, Top-3=12/12`（`P50=1.91ms`）；4 道未见换说法盲测原蓝图 `3/4`、全库 `4/4`。
+
+## 待办
+
+- **冷启新工作区自动同步**：`blueprint/package.rs` 与 `blueprint/archivist.rs` 已挂后台更新钩子；若希望从未同步过的新工作区在 QuickAgent 启动时自动调 `spawn_background_blueprint_train`，可在清理完 `codex-workspace-mcp` 当前 WIP 后补接并重编。
+- **按需同步其他工作区**（如 `D:\project\bert-simple`）。
+- **可选排查**：`--teacher-bench` 中 `Q02`（`MarkdownImagePathGuard`）与 `Q04`（`WindowsArcadePackaging`）被自验拒收的具体条件。

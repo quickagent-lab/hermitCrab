@@ -1,0 +1,272 @@
+{
+  "results": [
+    {
+      "id": "Q1",
+      "tag": "数据库写操作报错诊断",
+      "plain": {
+        "wall_s": 8.34,
+        "llm_turns": 9,
+        "tool_calls": 16,
+        "prompt_tokens": 45186,
+        "completion_tokens": 1356,
+        "total_tokens": 46542,
+        "hc_ms": 0.0,
+        "trace": [
+          "search_text(CREATE INDEX)",
+          "search_text(HTTP 400)",
+          "search_text(只能一条语句)",
+          "read_file(office/crates/db-server/src/sql_guard.",
+          "read_file(.quickagent/blueprint/modules/code/db_",
+          "read_file(office/crates/db-server/src/sql_guard.",
+          "search_text(db_query)",
+          "read_file(desktop-iced/src/app/update_db.rs)",
+          "search_text(ReadOnly)",
+          "search_text(struct ReadOnly)",
+          "search_text(db_query)",
+          "read_file(office/crates/db-server/src/sql_guard.",
+          "search_text(db_query)",
+          "search_text(db_query)",
+          "list_dir(office/crates/db-server/src)",
+          "search_text(query)"
+        ],
+        "answer": "## 结论：是软件自己拦的，不是 PostgreSQL 权限问题\n\n拦截发生在 **两层**，都在桌面端软件内部：\n\n---\n\n### 第一层：单语句限制（你遇到的 HTTP 400）\n\n**文件：`office/crates/db-server/src/sql_guard.rs`，第 71–74 行**\n\n```rust\nensure!(\n    statements.len() == 1,\n    \"exactly one SQL statement is required\"\n);\n```\n\n`parse()` 函数用 `sqlparser` 解析 SQL 后，强制要求解析结果恰好为 **1 条语句**。你一次贴多条 `CREATE INDEX`，解析出多条，直接触发这个 `ensure!`，返回 HTTP 400 + 文案 `\"exactly one SQL statement is required\"`。\n\n> 这是 db-server 的 SQL 守卫逻辑，请求还没到 PostgreSQL 就被拦了。\n\n---\n\n### 第二层：只读接口限制（拆成单条仍然失败的原因）\n\n**文件：`office/crates/db-server/src/sql_guard.rs`，第 192–250 行**\n\n`ReadOnly` 结构体实现了 `Visitor`，其 `pre_visit_statement` 方法（第 210–250 行）只放行以下语句类型：\n\n- `Statement::Query`（即 SELECT）\n- `Statement::Explain`（仅 EXPLAIN SELECT）\n- `SHOW` / `DESCRIBE` / `PRAGMA`（只读类）\n- **其余一律 `false`** → 返回 `\"only read-only SELECT, SHOW, DESCRIBE, EXPLAIN or safe PRAGMA is allowed\"`\n\n`CREATE INDEX` 不属于以上任何一类，所以即使拆成单条也会被拒绝。\n\n---\n\n### 第三层：桌面端执行按钮只走只读接口\n\n**文件：`desktop-iced/src/app/update_db.rs`，第 143 行**\n\n```rust\nclient.db_query(&request)\n```\n\n桌面 SQL 编辑器的「执行」按钮固定调用 `db_query`（只读查询接口）。虽然 db-server 的 `script()` 函数（第 79–151 行）在检测到写语句时会走 `write()` 分支做安全校验并放行 `CREATE INDEX`，但桌面端 **没有接入这条写入路径**，所有执行都走只读的 `db_query`。\n\n---\n\n### 总结\n\n| 拦截点 | 文件 | 原因 |\n|---|---|---|\n| 多条语句 → HTTP 400 | `sql_guard.rs:71–74` | `parse()` 强制 `statements.len() == 1` |\n| 单条 CREATE INDEX 仍被拒 | `sql_guard.rs:210–250` | `ReadOnly` visitor 只放行 SELECT/SHOW/EXPLAIN |\n| 根因 | `update_db.rs:143` | 桌面端执行按钮只调用只读 `db_query` 接口，写入接口未接入 |\n\n**与 PostgreSQL 权限完全无关**——请求在到达数据库之前就已经被 `sql_guard.rs` 的只读校验拦住了。要执行 `CREATE INDEX`，需要用外部",
+        "score": "3/3",
+        "missing": []
+      },
+      "hermitcrab": {
+        "wall_s": 7.08,
+        "llm_turns": 9,
+        "tool_calls": 14,
+        "prompt_tokens": 55221,
+        "completion_tokens": 1416,
+        "total_tokens": 56637,
+        "hc_ms": 12.12,
+        "trace": [
+          "smart_search(桌面端数据库工具执行多条 CREATE INDEX 语句时 HTTP ",
+          "read_file(office/crates/db-server/src/sql_guard.",
+          "read_file(office/crates/db-server/src/service.rs",
+          "read_file(desktop-iced/src/app/update_db.rs)",
+          "search_text(db_query)",
+          "search_text(read_only)",
+          "read_file(desktop-iced/src/app/update_db/studio.",
+          "read_file(office/crates/db-server/src/service.rs",
+          "search_text(read_only)",
+          "search_text(\"query\")",
+          "search_text(query =>)",
+          "search_text(read-only)",
+          "read_file(office/crates/db-server/src/sql_guard.",
+          "read_file(office/crates/db-server/src/sql_guard."
+        ],
+        "answer": "## 结论：这是软件自身拦截，不是 PostgreSQL 权限问题\n\n你遇到的 `HTTP 400` 报错来自 **db-server 的 SQL 守卫模块**，与 PostgreSQL 本身无关。拦截分 **两层**，你踩到了两层叠加：\n\n---\n\n### 第一层：多语句拦截\n\n**文件**：`office/crates/db-server/src/sql_guard.rs` **第 71–74 行**\n\n```rust\nensure!(\n    statements.len() == 1,\n    \"exactly one SQL statement is required\"\n);\n```\n\n`parse()` 函数用 `sqlparser` 解析后，强制要求只有一条语句。你一次贴多条 `CREATE INDEX`，在这里直接被拒，返回 HTTP 400。\n\n---\n\n### 第二层：只读接口拦截（拆成单条后仍被拒的原因）\n\n**文件**：`office/crates/db-server/src/sql_guard.rs` **第 210–250 行**\n\n`ReadOnly` 访问器的 `pre_visit_statement` 方法只放行以下语句类型：\n- `SELECT`（Query）\n- `EXPLAIN`\n- `SHOW` / `DESCRIBE`\n- 安全的 `PRAGMA`\n\n其余一律走到第 242 行的 `_ => false`，触发第 248 行的错误：\n\n> **\"only read-only SELECT, SHOW, DESCRIBE, EXPLAIN or safe PRAGMA is allowed\"**\n\n`CREATE INDEX` 属于 DDL，不在此白名单中，所以即使拆成单条也会被拒。\n\n---\n\n### 第三层：桌面端执行路径只接了只读接口\n\n**文件**：`desktop-iced/src/app/update_db/studio.rs` **第 354 行**\n\n```rust\nwork(move || client.db_query(&body), reply)\n```\n\n桌面端 SQL 编辑器的「执行」按钮固定调用 `db_query`（只读查询接口）。而 `CREATE INDEX` 属于写入操作，需要走 `db_studio` 写入接口（第 344 行 `client.db_studio(&body)`），但当前编辑器执行路径**没有接入这条写入通道**。\n\n---\n\n### 总结\n\n| 拦截点 | 文件 | 行号 | 原因 |\n|---|---|---|---|\n| 多语句限制 | `sql_guard.rs` | L71–74 | `parse()` 要求恰好一条语句 |\n| 只读白名单 | `sql_guard.rs` | L210–250 | `ReadOnly` 访问器只放行 SELECT/EXPLAIN/SHOW/PRAGMA |\n| 写入路径未接入 | `studio.rs` | L354 | 执行按钮固定走 `db_query` 只读接口 |\n\n**根本原因**：db-server 已经提供了写入守卫函数 `write()`（`sql_guard.rs` L273–291），其中明确放行了 `Statement::CreateIndex(_)`，但桌面端编辑器尚未将执行按钮路由到该写入接口。这是**软件功能尚未完成**，不是 PostgreSQL 权限问题。",
+        "score": "3/3",
+        "missing": []
+      }
+    },
+    {
+      "id": "Q2",
+      "tag": "老机器 GPU 降级与雪面回退",
+      "plain": {
+        "wall_s": 8.49,
+        "llm_turns": 9,
+        "tool_calls": 15,
+        "prompt_tokens": 62965,
+        "completion_tokens": 1280,
+        "total_tokens": 64245,
+        "hc_ms": 0.0,
+        "trace": [
+          "search_text(software rendering)",
+          "search_text(GPU)",
+          "search_text(snow)",
+          "read_file(.quickagent/blueprint/modules/code/des",
+          "read_file(.quickagent/blueprint/modules/code/des",
+          "read_file(desktop-iced/crates/qa-iced-state/src/",
+          "search_text(gpu_guard)",
+          "search_text(GPU 优先)",
+          "search_text(渲染与性能)",
+          "search_text(gpu_guard.rs)",
+          "list_dir(desktop-iced/crates/qa-iced-kernel/src)",
+          "read_file(desktop-iced/crates/qa-iced-kernel/src",
+          "read_file(desktop-iced/crates/qa-iced-kernel/src",
+          "read_file(260)",
+          "read_file(140)"
+        ],
+        "answer": "## 一、强制每次启动重试 GPU\n\n核心逻辑在 **`desktop-iced/crates/qa-iced-kernel/src/gpu_guard.rs`**。\n\n### 机制说明\n\n该文件定义了一个 **24 小时冷却期**（`COOLDOWN = 24 * 3600`）。当 GPU 初始化失败时，`record()` 函数会将失败信息写入数据目录下的 `gpu-probe.state` 文件。之后 `prepare_gui_backend()` 启动时读取该文件，若记录仍在 24 小时内，`choose()` 函数（第 129–137 行）会直接返回 `Target::Software`，导致长期停留在软件渲染。\n\n**要让每次启动都重试 GPU，需要把偏好设为 `Mode::Gpu`。** `set_mode()` 方法（第 55–68 行）在 `mode != Mode::Cpu` 时会**删除** `gpu-probe.state` 文件，从而清除降级记录：\n\n```rust\nif mode != Mode::Cpu {\n    match std::fs::remove_file(dir.join(PROBE)) { ... }\n}\n```\n\n### 操作入口\n\n- **UI 入口**：`desktop-iced/src/views/extra_views/modal_settings.rs` 第 101 行，「设置 → 通用设置 → 渲染与性能」面板中的 **「GPU 优先」** 按钮，点击后发送 `Message::SetRenderer(Mode::Gpu)`。\n- **环境变量入口**：设置环境变量 `QUICKAGENT_RENDER_RETRY`（常量 `RETRY`，第 13 行），`choose()` 会据此跳过冷却记录直接选择 GPU 后端。\n\n---\n\n## 二、无 GPU 时输入框积雪的处理\n\n涉及两个文件：\n\n| 文件 | 职责 |\n|---|---|\n| `desktop-iced/crates/qa-iced-state/src/snow_effect.rs` | 雪花运动模拟 + 1D 高度场积雪（`SnowState`，88 片雪花、128 桶漂移高度） |\n| `desktop-iced/src/views/snow_effect/surface.rs` | 雪面渲染，含 GPU 与软件两条路径 |\n\n### 回退机制\n\n`snow_effect.rs` 文件头注释（第 6 行）明确写道：\n\n> All effect layers are strictly non-interactive (100% mouse/keyboard pass-through) and cross-platform (`wgpu` + **`tiny-skia` software fallback**).\n\n具体行为：\n- **有 GPU 时**：通过 wgpu 通道上传高度场数据（每帧仅 544 字节），由 WGSL shader（`snow_effect/snow.wgsl`）绘制积雪轮廓、材质和光照。\n- **无 GPU（软件回退）时**：自动回退到 **tiny-skia** 逐脏区绘制。CPU 侧的雪花模拟和高度场维护不变，但雪面轮廓改由 tiny-skia 的 `Canvas` 路径绘制，不再走 WGSL shader。\n\n简言之：**积雪模拟逻辑（高度场、雪花运动）始终在 CPU 上运行，不受 GPU 有无影响；区别仅在于雪面的绘制",
+        "score": "3/3",
+        "missing": []
+      },
+      "hermitcrab": {
+        "wall_s": 7.04,
+        "llm_turns": 9,
+        "tool_calls": 14,
+        "prompt_tokens": 47306,
+        "completion_tokens": 1429,
+        "total_tokens": 48735,
+        "hc_ms": 9.49,
+        "trace": [
+          "smart_search(强制启动重新尝试 GPU 硬件加速 软件渲染 降级 显卡驱动兼容)",
+          "search_text(snow)",
+          "search_text(GPU 优先)",
+          "read_file(desktop-iced/src/views/extra_views/mod",
+          "search_text(snow)",
+          "read_file(desktop-iced/crates/qa-iced-state/src/",
+          "read_file(desktop-iced/crates/qa-iced-state/src/",
+          "search_text(tiny-skia)",
+          "search_text(software)",
+          "search_text(wgpu)",
+          "search_text(飘雪)",
+          "read_file(desktop-iced/crates/qa-iced-state/src/",
+          "search_text(Surface)",
+          "search_text(shader)"
+        ],
+        "answer": "## 一、强制每次启动重试 GPU\n\n### 文件路径\n\n**`desktop-iced/src/views/extra_views/modal_settings.rs`**（第 99–127 行）\n\n### 机制\n\n设置面板「渲染与性能」提供三个互斥选项（第 99–103 行）：\n\n| 选项 | 枚举值 | 行为 |\n|---|---|---|\n| 自动选择 | `Mode::Auto` | 由程序自行选择可用图形后端 |\n| **GPU 优先** | **`Mode::Gpu`** | **每次启动都优先尝试 GPU，不受以往降级记录限制** |\n| CPU 兼容 | `Mode::Cpu` | 主动使用软件渲染 |\n\n选择 **\"GPU 优先\"** 后，第 121–122 行的提示文案明确说明：\n\n> *\"每次启动优先尝试 GPU，不可用时临时使用软件渲染。\"*\n\n也就是说，之前因驱动兼容问题被降级到软件渲染后，只需在设置中把渲染偏好从 `Mode::Cpu` 切换为 **`Mode::Gpu`**，重启即可让程序每次启动都重新探测 GPU，而不再沿用之前的降级记录。\n\n---\n\n## 二、无 GPU 时积雪渲染的处理方式\n\n积雪效果涉及两个关键文件：\n\n| 文件 | 作用 |\n|---|---|\n| **`desktop-iced/crates/qa-iced-state/src/snow_effect.rs`** | 飘雪粒子 + 积雪高度场 + 霜花结晶的全部状态与绘制逻辑 |\n| **`desktop-iced/crates/qa-iced-state/src/snow_effect/surface.rs`** | 输入框顶部积雪的 WGSL shader 路径（`wgpu` 专用） |\n\n### 无 GPU 时的降级策略\n\n1. **`surface.rs` 第 1–2 行**注释明确写道：\n   > *\"stays shared with the software path; no snow texture is uploaded on wgpu.\"*\n   \n   即积雪高度场（`drift: [f32; DRIFT_BUCKETS]`，128 桶一维高度场）在 GPU 和软件路径之间**共享同一份数据**，但 GPU 路径不上传积雪纹理。\n\n2. **`snow_effect.rs` 第 6 行**注释说明整体架构：\n   > *\"cross-platform (`wgpu` + `tiny-skia` software fallback)\"*\n\n3. **`modal_settings.rs` 第 90 行**，当检测到软件渲染时，状态栏显示：\n   > `\"tiny-skia · CPU 软件渲染 · 轻量飘雪\"`\n\n   **\"轻量飘雪\"** 表明软件路径下飘雪效果被降级为轻量模式——粒子系统（88 颗雪花、128 桶高度场）仍然运行，但跳过 `surface.rs` 中的 WGSL shader 绘制，改用 `tiny-skia` 的 CPU 2D 画布来渲染积雪和飘雪，功能保留但视觉质量降低。\n\n### 总结\n\n> 无 GPU 时，积雪和飘雪**不会消失**，而是从 `wgpu` WGSL",
+        "score": "3/3",
+        "missing": []
+      }
+    },
+    {
+      "id": "Q3",
+      "tag": "3D 动画多轴旋转防翻横",
+      "plain": {
+        "wall_s": 5.91,
+        "llm_turns": 7,
+        "tool_calls": 9,
+        "prompt_tokens": 29328,
+        "completion_tokens": 1112,
+        "total_tokens": 30440,
+        "hc_ms": 0.0,
+        "trace": [
+          "search_text(gimbal lock)",
+          "search_text(euler)",
+          "read_file(crates/qa-3d-core/src/animation.rs)",
+          "read_file(.quickagent/blueprint/modules/code/qa_",
+          "search_text(interpolate_rotation)",
+          "read_file(crates/qa-3d-core/src/animation.rs)",
+          "search_text(subframes_follow_the_vehicle_across_",
+          "search_text(rotation_interpolation_keeps_key_val",
+          "read_file(840)"
+        ],
+        "answer": "## 回答\n\n处理多轴旋转防抽搐以及大旋转（超过半圈）的逻辑，全部集中在 **`crates/qa-3d-core/src/animation.rs`** 文件的 **`interpolate_rotation`** 函数中（第 584 行）。\n\n### 1. 怎么防止过 90 度（极点）时姿态翻横抽搐？\n\n在 3D 数学中，当 pitch（俯仰角）跨越 ±90° 时，如果继续用欧拉角直接插值，yaw（偏航）和 roll（翻滚）会为了维持同一个物理姿态而瞬间跳变 180°，导致画面抽搐。\n\n**代码中的处理机制：**\n在 `interpolate_rotation` 函数中，对于多轴旋转，代码放弃了欧拉角插值，改用**四元数最短弧插值（slerp）**：\n```rust\n// 第 603 行\nlet q = quat_of(*a).slerp(quat_of(*b), t);\n```\n插值出四元数后，再通过半角和差公式（第 606-611 行）重新还原为 YXZ 欧拉角。这样可以保证在跨越极点时，物理姿态是沿着最短弧平滑过渡的，彻底避免了数值跳变。\n\n### 2. 如果作者故意让它转超过半圈的大旋转呢？\n\n如果直接无脑使用四元数 slerp，它永远只会走“最短弧”，这会导致作者故意设置的“多圈大旋转”被强行截断成短弧。\n\n**代码中的处理机制：**\n在 `interpolate_rotation` 函数中，代码在走 slerp 之前做了一个**前置判断**（第 594-599 行）：\n```rust\nlet delta = Vec3::from_array(b.rotation_deg) - Vec3::from_array(a.rotation_deg);\nif delta.abs().max_element() > 180.0\n    || delta.to_array().iter().filter(|&&d| d != 0.0).count() < 2\n{\n    return lerp3(a.rotation_deg, b.rotation_deg, t);\n}\n```\n* **防大旋转截断**：如果任意轴的角度差绝对值超过了 180°（`delta.abs().max_element() > 180.0`），说明作者故意设置了超过半圈的大旋转。此时代码会**直接降级使用普通的欧拉分量线性插值（`lerp3`）**，从而保留作者设定的长转轨迹。\n* **单轴旋转**：如果只有一个轴在变化（`count() < 2`），也直接走线性插值。\n\n### 总结\n* **文件**：`crates/qa-3d-core/src/animation.rs`\n* **函数**：`interpolate_rotation`\n* **防抽搐**：多轴旋转时转成四元数做 `slerp` 再还原欧拉角。\n* **防大旋转被截断**：检测到任意轴角度差 `> 180.0` 时，直接走普通的 `lerp3` 线性插值，保留大旋转。",
+        "score": "4/4",
+        "missing": []
+      },
+      "hermitcrab": {
+        "wall_s": 5.1,
+        "llm_turns": 8,
+        "tool_calls": 7,
+        "prompt_tokens": 13680,
+        "completion_tokens": 986,
+        "total_tokens": 14666,
+        "hc_ms": 0.0,
+        "trace": [
+          "read_file(/home/jiangh/code/data/videos/04_旋转与姿态",
+          "list_dir(/home/jiangh/code/data/videos)",
+          "list_dir(.)",
+          "search_text(quaternion)",
+          "read_file(.quickagent/blueprint/modules/code/qa_",
+          "search_text(interpolate_rotation)",
+          "read_file(crates/qa-3d-core/src/animation.rs)"
+        ],
+        "answer": "处理逻辑在 **`crates/qa-3d-core/src/animation.rs`** 的 **`interpolate_rotation`** 函数（第 584–612 行）。\n\n---\n\n### 一、防止跨 ±90° 时姿态翻横抽搐\n\n**问题根因：** 欧拉角 YXZ 顺序下，当 pitch 跨越 ±90°（万向节极点）时，yaw 和 roll 会同时跳变 180°，但实际姿态几乎没变——直接对欧拉角做线性插值就会出现\"翻横抽搐\"。\n\n**解法（第 601–611 行）：** 对多轴旋转走 **四元数最短弧 slerp**：\n\n```rust\n// 第 603 行：两端欧拉角先转四元数，再做 slerp\nlet q = quat_of(*a).slerp(quat_of(*b), t);\n\n// 第 606–611 行：用半角和差还原 YXZ 欧拉角\nlet sum   = (q.y + q.z).atan2(q.w - q.x);\nlet diff  = (q.y - q.z).atan2(q.w + q.x);\nlet plus  = (q.w + q.x).hypot(q.y - q.z);\nlet minus = (q.w - q.x).hypot(q.y + q.z);\nlet pitch = 2.0 * (plus - minus).atan2(plus + minus);\n[pitch, sum + diff, sum - diff].map(f32::to_degrees)\n```\n\n这样在极点附近 yaw 和 roll 不会同时跳 180°，姿态变化是平滑的。\n\n---\n\n### 二、作者故意让物体转超过半圈（大旋转）\n\n**判断条件（第 594–599 行）：**\n\n```rust\nlet delta = Vec3::from_array(b.rotation_deg) - Vec3::from_array(a.rotation_deg);\nif delta.abs().max_element() > 180.0\n    || delta.to_array().iter().filter(|&&d| d != 0.0).count() < 2\n{\n    return lerp3(a.rotation_deg, b.rotation_deg, t);\n}\n```\n\n当 **任一轴的角度差绝对值 > 180°**（即作者有意做的多圈/大旋转），或者 **只有一个轴在变化**（单轴旋转），就**不走四元数 slerp**，而是退回 **欧拉分量线性插值 `lerp3`**，保留关键帧原始数值和作者设定的长转路径。\n\n> 注释也明确说明（第 592–593 行）：GLB 导入时已经把每个旋转通道展开到与上一关键帧相差半圈以内，所以关键帧对之间的多轴欧拉跳变属于同一姿态的等价表示，不应被改成逐轴线性插值。\n\n---\n\n### 总结\n\n| 场景 | 处理方式 | 代码位置 |\n|---|---|---|\n| 端点关键帧 (t=",
+        "score": "4/4",
+        "missing": []
+      }
+    },
+    {
+      "id": "Q4",
+      "tag": "并发回合共享快照缓存回收",
+      "plain": {
+        "wall_s": 8.27,
+        "llm_turns": 9,
+        "tool_calls": 13,
+        "prompt_tokens": 28745,
+        "completion_tokens": 1233,
+        "total_tokens": 29978,
+        "hc_ms": 0.0,
+        "trace": [
+          "search_text(snapshot cache)",
+          "search_text(active count)",
+          "search_text(shared snapshot)",
+          "search_text(active_count)",
+          "read_file(src/memory_trim.rs)",
+          "search_text(workspace snapshot)",
+          "read_file(220)",
+          "search_text(clear_snapshot_cache)",
+          "read_file(260)",
+          "read_file(287)",
+          "read_file(120)",
+          "read_file(120)",
+          "search_text(TurnMemory::begin)"
+        ],
+        "answer": "## 共享工作区快照缓存的清理机制\n\n核心逻辑全部在 **`src/memory_trim.rs`** 和 **`src/tools/workspace_changes.rs`** 两个文件中。\n\n---\n\n### 1. 活跃计数与快照缓存清理\n\n`src/memory_trim.rs` 中定义了一个全局静态计数器：\n\n```rust\nstatic ACTIVE_TURNS: TurnActivity = TurnActivity(Mutex::new(0));\n```\n\n每个对话回合开始时调用 `TurnMemory::begin()`（第 157–159 行），将计数 **+1**。\n\n**关键：不能只靠活跃计数归零就清。** 清理发生在 `TurnMemory` 的 `Drop` 实现中（第 163–168 行）：\n\n```rust\nimpl Drop for TurnMemory {\n    fn drop(&mut self) {\n        ACTIVE_TURNS.finish(crate::tools::workspace_changes::clear_snapshot_cache);\n        reclaim_memory();\n    }\n}\n```\n\n`TurnActivity::finish()` 的逻辑（第 138–145 行）：\n\n```rust\nfn finish(&self, on_idle: impl FnOnce()) {\n    let mut active = self.lock();\n    *active -= 1;\n    // Keep new turns out until the shared snapshot cache has been cleared.\n    if *active == 0 {\n        on_idle();\n    }\n}\n```\n\n**只有当活跃计数降到 0 时**，才会调用 `clear_snapshot_cache()`（`src/tools/workspace_changes.rs` 第 224–227 行），该函数会递增 `CACHE_GENERATION` 并移除所有缓存条目。\n\n> **所以答案是：不能只靠活跃计数归零就清——实际上代码就是这么做的，但还额外做了一步 `reclaim_memory()`。** 计数归零是清缓存的**必要条件**，但不是充分条件，因为还需要在持锁状态下原子地执行清理（`finish` 持有 `Mutex` 锁，保证新回合不会在缓存清除前插入）。\n\n---\n\n### 2. 每个回合结束时的内存回收\n\n**是的，每个回合结束时都会做内存回收。** `TurnMemory::drop()` 在调用 `clear_snapshot_cache` 之后，紧接着调用 `reclaim_memory()`（第 166 行），该函数（第 103–118 行）做了三件事：\n\n| 平台 | 操作 |\n|------|------|\n| 通用 | `mi_collect(true)` — 强制 mimalloc 回收空闲页 |\n| Linux/glibc | `malloc_trim(0)` — 释放 glibc 未用页 |\n| Windows | `K32EmptyWorkingSet` — 将工作集页归还 OS |\n\n---\n\n### 3. 后台定期巡检\n\n`idle_maintenance()`（第 170–194 行）是一个后台循环，每 **15 秒** tick 一次：\n- 调用 `evict_idle_snapshot_cache()` 淘汰空闲超时的缓存条目；\n- 如果连续 4 个 tick 处于空闲（或活跃），触发一次 `collect(false)` 非强制回收。\n\n---\n\n### 总结\n\n| 问题",
+        "score": "2/3",
+        "missing": [
+          "最后一个/最后"
+        ]
+      },
+      "hermitcrab": {
+        "wall_s": 5.82,
+        "llm_turns": 8,
+        "tool_calls": 11,
+        "prompt_tokens": 40389,
+        "completion_tokens": 1212,
+        "total_tokens": 41601,
+        "hc_ms": 9.98,
+        "trace": [
+          "smart_search(共享工作区快照缓存清理时机 活跃计数归零 回合结束内存回收)",
+          "read_file(.quickagent/blueprint/modules/code/mem",
+          "read_file(.quickagent/blueprint/modules/code/wor",
+          "read_file(src/memory_trim.rs)",
+          "read_file(src/tools/workspace_changes.rs)",
+          "search_text(SNAPSHOT_CACHE)",
+          "search_text(active_turns)",
+          "read_file(200)",
+          "read_file(220)",
+          "search_text(clear_snapshot_cache)",
+          "read_file(260)"
+        ],
+        "answer": "根据源码和蓝图规则，以下是对你三个问题的精确回答：\n\n---\n\n## 1. 共享工作区快照缓存什么时候清？\n\n**只在最后一个活跃 turn 退出时清除。**\n\n核心逻辑在 `src/memory_trim.rs` 的 `TurnActivity::finish` 方法（第 138–145 行）：\n\n```rust\nfn finish(&self, on_idle: impl FnOnce()) {\n    let mut active = self.lock();\n    *active -= 1;\n    // Keep new turns out until the shared snapshot cache has been cleared.\n    if *active == 0 {\n        on_idle();\n    }\n}\n```\n\n当计数归零时，调用 `clear_snapshot_cache()`（`src/tools/workspace_changes.rs` 第 224–227 行），它会：\n1. 递增 `CACHE_GENERATION`（使旧缓存代数失效）；\n2. 用 `remove_snapshot_cache_if(&SNAPSHOT_CACHE, |_| true)` 无条件清除共享缓存。\n\n---\n\n## 2. 能不能只靠活跃计数归零就清？\n\n**不能。** 蓝图规则（`memory_trim.js` 第 5 行）明确指出：\n\n> *\"新 turn 的启动与最后一个 turn 的清缓存由**同一把锁**协调；仅以计数归零作为清理条件会留下新 turn 进入的竞态窗口。\"*\n\n从代码看，`finish()` 在持有 `ACTIVE_TURNS` 的 `Mutex` 锁期间先减计数、再调 `on_idle()`（即 `clear_snapshot_cache`）。而新 turn 的 `begin()` 也要获取同一把锁才能 +1。这意味着**计数归零 → 清缓存**这个操作序列是在锁内原子完成的，新 turn 无法在计数归零后、缓存清除前插入。如果只靠\"计数 == 0\"作为条件而不持锁清理，就存在竞态窗口。\n\n---\n\n## 3. 每个回合结束时还会做内存回收吗？\n\n**会，且与活跃计数无关。**\n\n`TurnMemory` 的 `Drop` 实现（`src/memory_trim.rs` 第 163–168 行）：\n\n```rust\nimpl Drop for TurnMemory {\n    fn drop(&mut self) {\n        ACTIVE_TURNS.finish(crate::tools::workspace_changes::clear_snapshot_cache);\n        reclaim_memory();  // ← 每个 turn 退出都执行\n    }\n}\n```\n\n蓝图规则也确认：\n\n> *\"每个 turn 退出时仍执行内存回收，无需等待活跃计数归零。\"*\n\n即 `reclaim_memory()` 在**每个** turn 结束时都调用，不受 `active == 0` 条件限制。\n\n---\n\n## 涉及的文件\n\n| 文件 | 作用 |\n|---|---|\n| **`src/memory_trim.rs`** | `TurnActivity` 计数管理、`TurnMemory` Drop（清缓存 + 内存回收）、`idle_maintenance` 定期驱逐 |\n| **`src/tools/workspace_changes.rs`** | `SNAPSHOT_CACHE` 定义、`clear_snapshot_cache()`、`evict_idle_snapshot_cache()`、`CACHE_GENERATION` 代数递增 |",
+        "score": "3/3",
+        "missing": []
+      }
+    },
+    {
+      "id": "Q5",
+      "tag": "3D 资产库原子写盘（代码符号定位）",
+      "plain": {
+        "wall_s": 2.87,
+        "llm_turns": 3,
+        "tool_calls": 3,
+        "prompt_tokens": 4047,
+        "completion_tokens": 504,
+        "total_tokens": 4551,
+        "hc_ms": 0.0,
+        "trace": [
+          "search_text(library.json)",
+          "search_text(atomic write)",
+          "read_file(crates/qa-3d-core/src/assets.rs)"
+        ],
+        "answer": "## 答案\n\n负责原子写盘的是 **`crates/qa-3d-core/src/assets.rs`** 中 `AssetLibrary` 的 **`save`** 方法，位于 **第 119–178 行**。\n\n### 实现机制（分三步）\n\n1. **写临时文件（第 134–142 行）**\n   - 用 `AtomicU64` 生成唯一序号，拼出临时文件名 `.library.json.tmp-<pid>-<seq>`。\n   - 将序列化后的 JSON 写入该临时文件，并调用 `file.sync_all()` 确保数据刷到磁盘。\n   - 若写入失败，立即删除临时文件并返回错误。\n\n2. **原子 rename 替换（第 147 行）**\n   - 核心操作：`std::fs::rename(&tmp, &index)`，即把临时文件重命名为 `library.json`。\n   - 在 Linux/macOS 上 `rename` 是原子操作，因此 `library.json` 要么是旧内容、要么是新内容，**不会出现写了一半的损坏状态**。\n\n3. **Windows 兼容回退（第 148–171 行）**\n   - Windows 上 `rename` 不能覆盖已存在的文件，所以先 `rename` 旧文件为 `.library.json.bak-<pid>-<seq>`，再 `rename` 临时文件到目标。\n   - 如果第二步 rename 也失败，则把 `.bak` 还原回去，保证不丢数据。\n\n**总结**：经典的 **write-to-temp → fsync → rename** 模式，保证 `library.json` 在任何时刻要么是完整的旧版本、要么是完整的新版本，不会因进程崩溃或断电而写坏。",
+        "score": "3/3",
+        "missing": []
+      },
+      "hermitcrab": {
+        "wall_s": 3.49,
+        "llm_turns": 5,
+        "tool_calls": 4,
+        "prompt_tokens": 13894,
+        "completion_tokens": 638,
+        "total_tokens": 14532,
+        "hc_ms": 9.14,
+        "trace": [
+          "smart_search(library.json 原子写盘 atomic write disk",
+          "read_file(desktop-iced/crates/qa-iced-state/src/",
+          "search_text(library.json)",
+          "read_file(crates/qa-3d-core/src/assets.rs)"
+        ],
+        "answer": "## 答案\n\n负责原子写盘 `library.json` 的是：\n\n**文件：** `crates/qa-3d-core/src/assets.rs`  \n**方法：** `AssetLibrary::save(&self, dir: &Path) -> Result<()>`  \n**行号：** 第 **119–178** 行\n\n---\n\n### 实现机制（分三步保证原子性）\n\n1. **写临时文件 + fsync（L129–L141）**  \n   - 在同目录下创建一个带进程 PID 和自增序列号的临时文件（如 `.library.json.tmp-12345-1`）。  \n   - 将序列化后的 JSON 全量写入临时文件，然后调用 `file.sync_all()` 强制刷盘，确保数据真正落盘。  \n   - 若写入或 sync 失败，立即删除临时文件并返回错误（L143–L146）。\n\n2. **rename 原子替换（L147）**  \n   - 使用 `std::fs::rename(&tmp, &index)` 将临时文件重命名为 `library.json`。  \n   - 在大多数文件系统上，`rename` 是原子操作——要么旧文件被替换，要么保持原样，不会出现\"写了一半\"的损坏状态。\n\n3. **Windows 兼容回退（L148–L171）**  \n   - Windows 上 `rename` 不能覆盖已存在的文件，所以先尝试把旧 `library.json` 重命名为 `.bak` 备份，再把临时文件 rename 过去。  \n   - 如果 rename 临时文件也失败，则把 `.bak` 恢复回 `library.json`，保证不会丢失原索引。\n\n**核心思路：** 先写临时文件 → sync 落盘 → rename 原子替换，这是经典的\"write-to-temp + atomic rename\"模式，保证任何时刻磁盘上的 `library.json` 要么是旧版本、要么是完整的新版本，绝不会出现半写损坏。",
+        "score": "3/3",
+        "missing": []
+      }
+    }
+  ]
+}

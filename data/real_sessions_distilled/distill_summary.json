@@ -1,0 +1,26 @@
+{
+  "train": {
+    "hcom1_items": 2998,
+    "hce1_pairs": 5996,
+    "mouth_pairs": 2998,
+    "decisions": {
+      "ANSWER_TEXT": 1293,
+      "ACT_DIRECT": 523,
+      "ACT_PREREQ": 951,
+      "ASK_TEACHER": 24,
+      "BLOCK_CONFLICT": 207
+    }
+  },
+  "holdout_frozen_blind": {
+    "hcom1_items": 426,
+    "hce1_pairs": 852,
+    "mouth_pairs": 426,
+    "decisions": {
+      "ANSWER_TEXT": 181,
+      "ACT_DIRECT": 77,
+      "ASK_TEACHER": 3,
+      "ACT_PREREQ": 132,
+      "BLOCK_CONFLICT": 33
+    }
+  }
+}

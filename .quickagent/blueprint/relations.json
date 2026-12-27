@@ -1,0 +1,422 @@
+{
+  "relations": [
+    {
+      "id": "rel-ae37c42f",
+      "invariant": null,
+      "label": "同属 grade1_qa：问答入口与双向检查",
+      "provenance": [],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.grade1_qa.Reader",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.grade1_qa.Bidirectional",
+      "target_port": ""
+    },
+    {
+      "id": "rel-7e8280ed",
+      "invariant": null,
+      "label": "推断探索与工作台是多路径约束交汇、整合后继续探索的讨论背景，不代表已实现",
+      "provenance": [],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.ReversibleConditionalKnowledgeCompression",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.grade1_qa.Bidirectional",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c2bac86b",
+      "invariant": null,
+      "label": "EnginePool 持有共享只读权重的 Arc 并在 get_or_open 时把它们挂到缓存的 HermitCrabMemoryEngine（含 hcom1 算子大脑）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1102,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 5,
+          "updated_at": "2026-12-27T03:17:19.840659300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.memory_engine.EnginePool",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-583b8c6c",
+      "invariant": null,
+      "label": "该训练脚本产出的 HCE1 256d 权重即 memory_engine 的 clause_hippo_256 表面编码器，签名格式 hce1:<checksum>:<out_dim> 记录在 memory_meta.surf_encoder_sig",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1102,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 5,
+          "updated_at": "2026-12-27T03:17:19.840662700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5ee60795",
+      "invariant": null,
+      "label": "ClauseHippo256（HCE1）是 memory_engine 通过 attach_clause_hippo_256 可选挂载的只读表面编码器",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1262,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 6,
+          "updated_at": "2026-12-27T03:22:37.722714500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hippocampus_v2.ClauseHippo256",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-bc1d5465",
+      "invariant": null,
+      "label": "解读该脚本报告的 UNSEEN_3DOM 五分类分数时需同时对照盲测标签口径冲突与 BLOCK_CONFLICT/ASK_TEACHER 稀缺类别样本量",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1380,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 8,
+          "updated_at": "2026-12-27T03:25:28.070574200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:data.hermitcrab.blind_label_convention.BlindLabelConvention",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-070c7483",
+      "invariant": null,
+      "label": "同属基准可信度问题：审计脚本检查原句重合、领域/词根池隔离与选优接触，标签口径冲突需另行核对",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1380,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 8,
+          "updated_at": "2026-12-27T03:25:28.070578600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:data.hermitcrab.blind_label_convention.BlindLabelConvention",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.antishortcut_audit.AntiShortcutAudit",
+      "target_port": ""
+    },
+    {
+      "id": "rel-95be308a",
+      "invariant": null,
+      "label": "同属文本蒸馏训练脚本：两者都只用独立验证集挑 best_state，冻结盲测集只做最终报告",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1262,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 6,
+          "updated_at": "2026-12-27T03:22:37.722711100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 1657,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 10,
+          "updated_at": "2026-12-27T03:46:25.467702400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3e7cfda2",
+      "invariant": null,
+      "label": "反作弊审计核对该脚本：三套盲测与训练语料精确 goal/hop 重合为零；审计项『选优是否接触盲测集』对应脚本现已改为内部验证集选优",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1262,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 6,
+          "updated_at": "2026-12-27T03:22:37.722713700+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 1657,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 10,
+          "updated_at": "2026-12-27T03:46:25.467705500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.antishortcut_audit.AntiShortcutAudit",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5ed04393",
+      "invariant": null,
+      "label": "提案以 HCE1 clause 编码器作为短句与符号卡片的向量来源；该编码器在 memory_engine 中为可选只读挂载。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1739,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 11,
+          "updated_at": "2026-12-27T04:02:18.084160800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.code_index.CodeIndexIncrementalSyncProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippocampus_v2.ClauseHippo256",
+      "target_port": ""
+    },
+    {
+      "id": "rel-b6affec5",
+      "invariant": null,
+      "label": "提案中的 sync_file_symbols 与 compact_stale 已在该引擎落地：按 record_id = sym:<路径>#<符号> 增量写入 code_symbol 记录，只把本文件消失或改名的符号标 stale，并物理清理过期墓碑。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1739,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 11,
+          "updated_at": "2026-12-27T04:02:18.084156400+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 2273,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 14,
+          "updated_at": "2026-12-27T04:19:35.368671300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.code_index.CodeIndexIncrementalSyncProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3f368bbf",
+      "invariant": null,
+      "label": "基准的寄居蟹检索侧加载 HCE1 256d 权重（hippo1_clause_256d_v7.hce1）做召回，该脚本是其训练入口。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2574,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 15,
+          "updated_at": "2026-12-27T04:29:00.778059500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.ab_benchmark.HermitcrabAbBenchmark",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6768bca3",
+      "invariant": null,
+      "label": "基准的寄居蟹检索侧加载 HCOM1 权重（hcom1_text_r5c.hcom1）做召回裁决，该脚本是其权重训练入口。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2574,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 15,
+          "updated_at": "2026-12-27T04:29:00.778063700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.ab_benchmark.HermitcrabAbBenchmark",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c84df014",
+      "invariant": null,
+      "label": "模式 C 预召回在每轮入窗前调用寄居蟹引擎（HCE1 v7 表面编码 + HCOM1 R5c 裁决）生成紧凑卡片，再 append 到本轮用户消息尾部",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:25.520547200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.smart_search_pre_recall.SmartSearchPreRecallInjection",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ed289ba0",
+      "invariant": null,
+      "label": "该基准的 C 形态即本模块接线的发送前自动预召回（发送前注入 Top-3 卡片、单轮直达），用来对照 B 形态的 smart_search 工具调用",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:25.520549900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.smart_search_pre_recall.SmartSearchPreRecallInjection",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.ab_benchmark.HermitcrabAbBenchmark",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ba8a94cd",
+      "invariant": null,
+      "label": "L3 代码符号卡片层在宿主侧的落地：smart_search 用后台去重 worker 预热 SQLite code_symbol_surface_cache，热路径只读缓存",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:25.520550700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.smart_search_pre_recall.SmartSearchPreRecallInjection",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.code_index.CodeIndexIncrementalSyncProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-7ea2fa20",
+      "invariant": null,
+      "label": "-IncludeSmartSearch 决定绿色包内是否带 models/hermitcrab 的 .hce1/.hcom1 权重，从而决定解压后的实例能否启用寄居蟹预召回",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:25.520551400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:ops.packaging.windows_iced_portable.WindowsIcedPortablePackaging",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.smart_search_pre_recall.SmartSearchPreRecallInjection",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f1db4fb7",
+      "invariant": null,
+      "label": "提案的检索链路用 HCOM1 算子做召回片段精排与五分类裁决（过滤假阳性、缺前置二跳补捞、禁忌提醒、证据不足请老师补课并回写记忆）；该脚本是 HCOM1 权重训练入口，宿主侧由 smart_search 的预召回卡片承载这套裁决并在每轮入窗前注入。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1783,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 12,
+          "updated_at": "2026-12-27T04:03:55.483733400+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:38.206411100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.code_index.CodeIndexIncrementalSyncProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6d6c6bae",
+      "invariant": null,
+      "label": "提案的语义召回层用 HCE1 短句编码器把口语问法映射到蓝图片段、符号卡片与会话经验；该脚本是其 256d 表面编码训练入口，宿主侧预召回卡片以 HCE1 v7 作为表面编码器。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1783,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 12,
+          "updated_at": "2026-12-27T04:03:55.483738100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 2964,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 18,
+          "updated_at": "2026-12-27T04:51:38.206414200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.code_index.CodeIndexIncrementalSyncProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    }
+  ]
+}
