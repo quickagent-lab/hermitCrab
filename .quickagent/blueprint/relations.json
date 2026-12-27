@@ -1175,34 +1175,6 @@
       "target_port": ""
     },
     {
-      "id": "rel-0fa69d94",
-      "invariant": null,
-      "label": "README 的「长期 8×8 + 临时 64×64 双向夹逼矩阵」小节须遵循 V2MatrixTiers 的矩阵尺度分层口径，并如实标注该夹逼已作为 HCOM1 v2 接入主线、与纯 8×8 的 v1 并存。",
-      "provenance": [
-        {
-          "note": "archivist update",
-          "seq": 1176,
-          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
-          "turn": 11,
-          "updated_at": "2026-12-27T06:24:34.634231100+00:00"
-        },
-        {
-          "note": "archivist update",
-          "seq": 9104,
-          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
-          "turn": 35,
-          "updated_at": "2026-12-27T07:58:45.405564+00:00"
-        }
-      ],
-      "relation": "relates_to",
-      "severity": "info",
-      "source": null,
-      "source_entity": "js:docs.hermitcrab.ReadmeMathPaper",
-      "source_port": "",
-      "target_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
-      "target_port": ""
-    },
-    {
       "id": "rel-290c67e2",
       "invariant": null,
       "label": "旧 v2 大矩阵实现（outer_blocks / scratchpad / projector_logic）与 bert512、matrix81 已从仓库删除；v2/clamped_relay.rs（64×64 双向夹逼中继）属 64D 核心架构的临时演算台而非旧 3D 线，已恢复回工作区并接入 HCOM1 v2。",
@@ -1235,6 +1207,475 @@
       "source_entity": "js:decision.hermitcrab.legacy_cleanup.Legacy3DCleanupBoundary",
       "source_port": "",
       "target_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0fa69d94",
+      "invariant": null,
+      "label": "README 折叠附录的「长期 8×8 + 临时 64×64 双向夹逼矩阵」小节须遵循 V2MatrixTiers 的矩阵尺度分层口径，并如实标注该夹逼已作为 HCOM1 v2 接入主线、与纯 8×8 的 v1 并存。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1176,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 11,
+          "updated_at": "2026-12-27T06:24:34.634231100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9104,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 35,
+          "updated_at": "2026-12-27T07:58:45.405564+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 1500,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 14,
+          "updated_at": "2026-12-27T08:23:05.314706700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:docs.hermitcrab.ReadmeMathPaper",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "target_port": ""
+    },
+    {
+      "id": "rel-eefc10f5",
+      "invariant": null,
+      "label": "README.md 是面向用户的现行口径；docs/ 下两份早期阶段设计文档作为历史记录与之并存，引用时不得与现行 64D / 8×8 路线混写",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1573,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 15,
+          "updated_at": "2026-12-27T08:25:24.619084500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:docs.hermitcrab.era_snapshots.DocEraSnapshots",
+      "source_port": "",
+      "target_entity": "js:docs.hermitcrab.ReadmeMathPaper",
+      "target_port": ""
+    },
+    {
+      "id": "rel-63f3355e",
+      "invariant": null,
+      "label": "旧 3D 实现（代码、测试、脚本与大部分旧 3D 文档）已删除，只剩这两份早期设计文档留在 docs/ 作历史记录；HERMITCRAB_CLOSED_LOOP_SPEC.md 引用的已删文档链接属失效引用",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1573,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 15,
+          "updated_at": "2026-12-27T08:25:24.619087600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:docs.hermitcrab.era_snapshots.DocEraSnapshots",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.legacy_cleanup.Legacy3DCleanupBoundary",
+      "target_port": ""
+    },
+    {
+      "id": "rel-9816ad5e",
+      "invariant": null,
+      "label": "该提案实体的 docs/HERMITCRAB_CLOSED_LOOP_SPEC.md 锚点即这份递归闭环与大矩阵推导阶段的历史设计记录",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1573,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 15,
+          "updated_at": "2026-12-27T08:25:24.619088400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:docs.hermitcrab.era_snapshots.DocEraSnapshots",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.ReversibleConditionalKnowledgeCompression",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f23670fb",
+      "invariant": null,
+      "label": "多模态训练器默认训练 HCOM1 v2 夹逼大脑（scripts/hcom1_clamped_v2.py 的 HCOM1ClampedReasoner，层间临时 64×64 双向夹逼结晶回 8×8），传 --no-clamped-relay 才退回纯 8×8 的 HCOM1OperatorReasoner；v2 权重由 export_hcom1_v2_clamped 导出并走同一 --verify-hcom1 位级校验入口",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9595,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 39,
+          "updated_at": "2026-12-27T08:26:51.202537800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_multimodal.Hcom1MultimodalTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ac94591b",
+      "invariant": null,
+      "label": "闭环的视觉瓶颈诊断（视觉指代受眼睛纯像素认字封顶、控件分类强而小字认字弱）驱动该提案的下一步方向：扩跨软件真图、放宽眼睛输入高度并采用 UIA/DOM 文本加局部切片的双焦组合；改动只在眼睛的数据与输入几何，不动大脑",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9644,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 40,
+          "updated_at": "2026-12-27T08:35:27.796209800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.vision_distillation.VisionHippoV4DistillationProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-01223731",
+      "invariant": null,
+      "label": "v7 鹰眼训练脚本导出的 .hcw2 与 Rust HCW2 视觉器官同一 HCW2 v1 线格式（几何头取值不同、字段顺序不变），其 ref_parity.json 就是 --verify-hcw2 位级验收的输入契约",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10042,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 41,
+          "updated_at": "2026-12-27T08:58:56.849565100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_v7.Hcw2EagleTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2.Hcw2VisionOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3f1b1ba6",
+      "invariant": null,
+      "label": "v7 复用 v6 脚本的 HCW2 常量、1D 位置编码、CTC 贪心解码、edit_distance 与 write_conv2d_rect 导出实现，把输入几何从 192×48 提到 256×64 并加入真实 Windows 字体与文档/表格切片",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10042,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 41,
+          "updated_at": "2026-12-27T08:58:56.849568900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_v7.Hcw2EagleTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2_trainer.Hcw2OcrTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-01081216",
+      "invariant": null,
+      "label": "v7 以冻结 HCE1 v7 的 encode_key / encode_query 作为 128D 孪生球面监督，评测里同时给出把原文直接喂 HCE1 v7 的纯文本检索上限作对照",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10042,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 41,
+          "updated_at": "2026-12-27T08:58:56.849570+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_v7.Hcw2EagleTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hippo1_v7.Hce1V7OrthTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-021f7795",
+      "invariant": null,
+      "label": "闭环诊断出的视觉瓶颈（未见真屏小字纯像素认字弱）由 v7 鹰眼路径承接：提高分辨率、混用真实 Windows 字体、加入文档/表格切片与同义改写 InfoNCE，改动只在眼睛的数据与输入几何",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10042,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 41,
+          "updated_at": "2026-12-27T08:58:56.849570900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_v7.Hcw2EagleTrainer",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8971812f",
+      "invariant": null,
+      "label": "v7 权重沿用同一 HCW2 v1 头布局可走冻结眼加载路径，但 HCOM1-MM 等消费者从 train_vision_hcw2_ocr_a100 导入 IN_W/IN_H（192×48），换用 v7 权重时必须同步输入几何",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10042,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 41,
+          "updated_at": "2026-12-27T08:58:56.849572+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.widget_vision_hcw2_v7.Hcw2EagleTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_multimodal.Hcom1MultimodalTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-9abe0961",
+      "invariant": null,
+      "label": "该小脑流程消费 qa-plugin-nes 的 QAREC001 (.qarec) 录像与 256×240 RGBA 帧面、1P 按键位掩码，训练与在线推理按同一 64×60 画面规格对齐。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 12549,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 57,
+          "updated_at": "2026-12-27T11:11:35.795821300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "source_port": "",
+      "target_entity": "js:code.quickagent.nes_plugin.NesConsolePlugin",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5ad80e21",
+      "invariant": null,
+      "label": "HCOM-Game v3 视觉小脑复用 HCOM1 的 8×8 非交换算子层与临时 64×64 夹逼中继（含低秩动态门禁），只在接口侧换成 15 通道卷积视觉器官与 8 个空间槽。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 12549,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 57,
+          "updated_at": "2026-12-27T11:11:35.795823800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-fd3e5732",
+      "invariant": null,
+      "label": "双解耦头变体与 hcom_v3 单头版共用 DD2 QAREC001 录像与 CPU 推理桥脚本；其 dd2_fighter_v3.pt 现为 scripts/serve_nes_dd2_cpu.py 的加载权重",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 15059,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 61,
+          "updated_at": "2026-12-27T11:38:31.453398+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_fighter_v3.NesDd2FighterV3",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-d69b3efe",
+      "invariant": null,
+      "label": "在线 RL 服务复用 v3 的 HermitCrabNesFighter 结构与 dd2_fighter_v3.pt 预训练权重，沿用同一 4 帧 15 通道输入约定；它监听同一端口 0.0.0.0:18923，与 scripts/serve_nes_dd2_cpu.py 互斥运行，并把出招头扩展为 7 技能 skill_head 配合 REINFORCE 在线更新。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 17358,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 62,
+          "updated_at": "2026-12-27T11:43:55.800648+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_fighter_rl.NesDd2FighterRlServer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_fighter_v3.NesDd2FighterV3",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ade9faaa",
+      "invariant": null,
+      "label": "沿用同一 QAREC001 记录布局（16 字节帧头 + 画面 + 可选 WRAM，步长 16+w*h*ch+ram_len）与同一套 DD2 经验探针地址（0x041E 1P 血量、0x0420/0x0421 敌人血量、0x0037 过关切章）；该脚本组用于反推第一关的进度与坐标信号。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 17735,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 64,
+          "updated_at": "2026-12-27T12:09:56.075241+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_wram_probe.NesDd2WramProbe",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c5ef96fd",
+      "invariant": null,
+      "label": "宣传片成片展示的就是《双截龙2》这条 8×8 非交换算子 + 临时 64×64 动态门禁夹逼的纯 CPU 小脑通关实拍；渲染脚本本身不录制也不推理，只消费按幕存放的通关帧 PNG 并叠加 HUD 文案。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 18533,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 68,
+          "updated_at": "2026-12-27T13:10:50.145654300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_promo_video.NesDd2PromoVideo",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-e0501f4a",
+      "invariant": null,
+      "label": "一镜到底驱动直接加载 HNES0001 .hnes 权重并在关卡内热启继续进化；.hnes 权重格式与导出约定（训练侧 train_nes_dd2_hcom_v3_a100.py）以 cerebellum 为准。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 19327,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 78,
+          "updated_at": "2026-12-27T14:22:33.462191200+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 20723,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 86,
+          "updated_at": "2026-12-27T16:48:39.682038+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f37d1a2b",
+      "invariant": null,
+      "label": "共用情绪职责边界公理：情绪只作为倾向注入 Goal 态 X_0（微调动态门禁曲面 T_k(X_0)），不在输出端硬编码加减覆盖，状态判定与策略不加地形 / 坐标特判，保命与通关只靠 loss / reward 权重调。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 19327,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 78,
+          "updated_at": "2026-12-27T14:22:33.462183300+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 20723,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 86,
+          "updated_at": "2026-12-27T16:48:39.682040900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_fighter_rl.NesDd2FighterRlServer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3040b25a",
+      "invariant": null,
+      "label": "沿用同一条 HCOM1 v3 算子血脉（8×8 非交换算子 + 临时 64×64 低秩动态门禁夹逼中继），但对象级小脑把 15 通道卷积视觉器官换成 8 个纯像素对象槽 + 18 维节奏槽 + 冻结 HCE1 v7 场景说明槽，共 10 槽序列；视觉输入口径不同，权重格式（HOBJV301/HOBJV302）与 HNES0001 也不同。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 22561,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 88,
+          "updated_at": "2026-12-27T23:30:16.020323600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_obj_brain.NesDd2ObjBrain",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6646a571",
+      "invariant": null,
+      "label": "同属 qa-plugin-nes 的《双截龙2》纯 CPU Rust 示例：stage1 版走视觉小脑一镜到底，对象级版（hermitcrab_dd2_obj_brain.rs）改用纯像素对象槽 + HOBJV30x 小脑，并可用 PyTorch 行为克隆导出的 HOBJV301/HOBJV302 .hnes 热载；两者共享 HCE1 v7 场景说明与 8×8 算子血脉。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 22561,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 88,
+          "updated_at": "2026-12-27T23:30:16.020326800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_obj_brain.NesDd2ObjBrain",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
       "target_port": ""
     }
   ]

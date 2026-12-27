@@ -1,0 +1,48 @@
+{
+  "best_epoch": 35,
+  "blind_vision_20": {
+    "episodes": 288,
+    "dec": 0.9965,
+    "f1": 0.6737,
+    "vis_ground_top1": 0.3009,
+    "per_class": {
+      "ACT_DIRECT": "72/72 (100.0%)",
+      "ACT_PREREQ": "72/72 (100.0%)",
+      "BLOCK_CONFLICT": "72/72 (100.0%)",
+      "ASK_TEACHER": "71/72 (98.6%)"
+    }
+  },
+  "blind_vision_20_last": {
+    "episodes": 288,
+    "dec": 0.9965,
+    "f1": 0.6758,
+    "vis_ground_top1": 0.3009,
+    "per_class": {
+      "ACT_DIRECT": "72/72 (100.0%)",
+      "ACT_PREREQ": "72/72 (100.0%)",
+      "BLOCK_CONFLICT": "72/72 (100.0%)",
+      "ASK_TEACHER": "71/72 (98.6%)"
+    }
+  },
+  "newproj_code_rag": {
+    "dec": 0.985,
+    "f1": 0.9782608695652174,
+    "trap_rej": 0.984,
+    "mcos": 0.690212025642395,
+    "gcos": 0.5655443519353867
+  },
+  "real_sessions_blind": {
+    "dec": 0.8215962441314554,
+    "f1": 0.7396265560165975,
+    "trap_rej": 0.879295154185022,
+    "mcos": 0.5557737395237309,
+    "gcos": 0.0
+  },
+  "unseen_3dom_blind": {
+    "dec": 0.5466666666666666,
+    "f1": 0.6971637694419031,
+    "trap_rej": 0.9722222222222222,
+    "mcos": 0.45585173924764,
+    "gcos": 0.41616172790527345
+  }
+}

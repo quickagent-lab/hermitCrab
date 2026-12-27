@@ -1,0 +1,13 @@
+class NesDd2Stage1Example {
+  static kind = "module";
+  static domain = "code";
+  static tags = ["rust","nes","double_dragon_2","hermitcrab","hcom_game_v3","evolution","emotion","x0_tendency","one_shot","hnes0001","qa-plugin-nes"];
+  static anchors = ["crates/qa-plugin-nes/examples/hermitcrab_dd2_stage1.rs"];
+  static summary = "qa-plugin-nes 的 Rust 示例 hermitcrab_dd2_stage1.rs：《双截龙2》第一关的纯 CPU 一镜到底驱动，直接加载 HNES0001 .hnes 权重并从关卡开头不切存档连续推进，可热启 .hnes 继续进化；情绪（从容 / 乏味 / 红温）只作为倾向注入 Goal 态 X_0 去微调动态门禁曲面 T_k(X_0)，输出端无硬编码情绪加减覆盖；保命与通关只通过 loss 中的剧痛负奖励与留命通关奖塑形，无地形 / 坐标特判；并内置运行时情景记忆上下文 EpisodicContext1MB（短期工作槽 + 长期情景召回）。";
+  static rules = [
+    "crates/qa-plugin-nes/examples/hermitcrab_dd2_stage1.rs 是 qa-plugin-nes crate 里的纯 CPU Rust 示例：直接用 HNES0001（.hnes）权重跑《双截龙2》第一关的『一镜到底』实况——从关卡开头不切存档连续推进到关底，并可加载已存的 .hnes 热启继续进化。.hnes 权重格式与导出约定以 code.hermitcrab.nes_dd2_cerebellum 为准（训练侧由 train_nes_dd2_hcom_v3_a100.py 导出）。",
+    "情绪（「感」：从容 / 乏味 / 红温）只作为输入倾向注入 Goal 态 X_0，借动态门禁曲面 T_k(X_0) 改变临时 64×64 夹逼门槛；输出端不再做硬编码情绪加减覆盖（达到红温阈值就整体抬分会让情绪越权替理性拍板）。把情绪从输出端移到 X_0 输入侧后，策略才按理性判断走位 / 爬梯 / 打拳，与 code.hermitcrab.nes_dd2_fighter_rl 记录的情绪职责边界公理一致。", "保命与通关只通过 loss 塑形（『Loss 就是感官』）：把掉命与满血坠楼分别按不同量级的剧痛负奖励写进 loss，通关且留命另给奖励；不在状态判定或策略里加任何地形 / 坐标特判，想调倾向（更保命或更敢冲）只改 loss 权重。与 code.hermitcrab.nes_dd2_fighter_rl 记录的情绪职责边界公理一致：外部意图只能当倾向，不能越权替理性拍板。", "编译该示例用独立的 cargo target 目录（cargo build --release -p qa-plugin-nes --example hermitcrab_dd2_stage1 --target-dir target_nes_train），避免与其它构建共享 target 目录引发 fingerprint / 锁冲突。", "待验证提案（未实现）：在进化循环里把 theta 温和回拉向 best_theta（精英锚定），以缓解后续代原地停滞。", "示例内新增运行时情景记忆上下文 EpisodicContext1MB（方法 new / push / short_term_slots / recall_long_term）：短期工作槽（short_term_slots）与长期情景召回（recall_long_term）分层，随推进逐 push 写入、决策时按需召回；它是示例内的运行时上下文缓存，源码锚点为 crates/qa-plugin-nes/examples/hermitcrab_dd2_stage1.rs。", "确定性回放前提：模拟器 deck.load_state() 载入存档后不会自动刷新 PPU 的 frame_buffer()，取帧前必须补推进一帧空操作时钟（clock_one(deck, 0)），否则每局第 0 步拿到的是上一局残留帧，跨机器做位级确定性复现时会直接分叉；取帧是否真是新画面的判据（img_std 等）见 code.hermitcrab.nes_dd2_cerebellum 的实机接管注意点。", "loss 塑形里的 repeat_streak 二次惩罚要封顶（.min(4)）：不封顶时连续搓同一招式会让二次项无界放大、梯度方差爆炸冲垮当代表现，与「反赖招」只靠 reward 权重调节、不加地形 / 坐标特判的公理一致。"
+    
+  ];
+  static provenance = [{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":79,"seq":19515,"note":"archivist update","updated_at":"2026-12-27T14:45:12.955262200+00:00"},{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":84,"seq":20228,"note":"archivist update","updated_at":"2026-12-27T15:57:36.366768200+00:00"},{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":86,"seq":20723,"note":"archivist update","updated_at":"2026-12-27T16:48:33.564744600+00:00"}];
+}

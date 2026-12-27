@@ -1,0 +1,12 @@
+class NesConsolePlugin {
+  static kind = "module";
+  static tags = ["rust", "nes", "gba", "libretro", "qa-plugin-nes", "js_vm", "screenshot", "gamepad", "quickagent"];
+  static anchors = ["D:/enterpriseProject/codex-workspace-mcp/crates/qa-plugin-nes/src/routes.rs", "D:/enterpriseProject/codex-workspace-mcp/crates/qa-plugin-nes/src/console.rs", "D:/enterpriseProject/codex-workspace-mcp/src/server/builtin_plugins/nes/mod.rs", "crates/qa-plugin-nes/src/routes.rs", "crates/qa-plugin-nes/src/console.rs", "src/server/builtin_plugins/nes/mod.rs", "crates/qa-plugin-nes/src/training.rs", "src/server/builtin_plugins/nes/tools.json"];
+  static rules = [
+    "QuickAgent 的 qa-plugin-nes 把游戏机能力分成两层：HTTP/Rust 层已有 /agent/nes/frame.png、/agent/nes/frame.rgba（直接返回 256×240 原始 RGBA 像素）与 /agent/nes/input（按键位掩码 mask: u16），并暴露 deck.clock_frame() 与 deck.wram() 读取帧与内存（血量、分数、位置、关卡状态）。",
+    
+    "插件底座除纯 Rust NES 核心外还带 GBA 与 Libretro 街机支持、WRAM 读取和帧级宏队列，扩展游戏相关能力时先核对这层既有接口，不要另起一套输入或画面通路。", "JS VM 侧只暴露 6 个同步绑定 nes.status / nes.load_demo / nes.load_rom / nes.press / nes.save_state / nes.set_options；截图与录制不走 JS VM 绑定，而走 MCP 工具面 nes.capture / nes.record / nes.step_frames / nes.read_ram（由 src/server/builtin_plugins/nes/tools.json 声明，实现在 crates/qa-plugin-nes/src/training.rs），HTTP 层 /agent/nes/frame.png 与 /agent/nes/frame.rgba 仍可单独取帧。", "qa-plugin-nes 的录制与自测底座在 crates/qa-plugin-nes/src/training.rs：nes.record 用进程内帧对齐录制器写出 `.qarec`（QAREC001）二进制，逐帧记录 64×60 灰度画面、1P..4P 按键位掩码并可选带完整 WRAM；nes.capture 取去滤镜（不受 xBRZ/CRT 影响）的原生画面；nes.step_frames 无音频无滤镜同步无头推进指定帧并可带按键掩码序列；nes.read_ram 按 offset/len 只读工作内存取血量、分数、位置、关卡等信号。"
+  ];
+  static summary = "QuickAgent 游戏机插件（qa-plugin-nes）的两层接口面：HTTP/Rust 层有 frame.png、256×240 原始 RGBA 的 frame.rgba、/agent/nes/input 按键掩码与 deck.clock_frame()/deck.wram()，JS VM 层只有 status/load_demo/load_rom/press/save_state/set_options 六个同步绑定；截图、录制（.qarec 帧对齐二进制）、无头帧步进与 WRAM 读取走 tools.json 声明的 nes.capture / nes.record / nes.step_frames / nes.read_ram，实现位于 training.rs。";
+  static provenance = [{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":49,"seq":10965,"note":"archivist update","updated_at":"2026-12-27T10:30:32.827572700+00:00"},{"task_id":"task_60895d3ee62f64a5d551854d941a31c3","turn":51,"seq":11076,"note":"archivist update","updated_at":"2026-12-27T10:38:45.894428400+00:00"}];
+}

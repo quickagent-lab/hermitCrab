@@ -40,6 +40,9 @@ data/vision_som_v4/som_preview/
 data/vision_som_v4/crops/
 data/vision_som_v4/som_images/
 data/vision_som_v4/distilled_widgets.jsonl
+data/nes_traces/
+target_nes_train/
+videos/
 
 # Generated logs and visualizations
 *.log
