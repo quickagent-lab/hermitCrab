@@ -458,6 +458,7 @@ def main():
     ap.add_argument("--vec-noise", type=float, default=0.05)
     ap.add_argument("--weight-decay", type=float, default=0.03)
     ap.add_argument("--label-smoothing", type=float, default=0.04)
+    ap.add_argument("--no-clamped-relay", action="store_true", help="Disable HCOM1 v2 ephemeral 64x64 bilateral clamped relay")
     ap.add_argument("--seed", type=int, default=20261227)
     args = ap.parse_args()
 
@@ -595,7 +596,13 @@ def main():
     )
 
     train_dl = DataLoader(MultiModalHCOM1Dataset(all_train), batch_size=args.batch_size, shuffle=True, pin_memory=True)
-    model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
+    use_clamped = not args.no_clamped_relay
+    if use_clamped:
+        from hcom1_clamped_v2 import HCOM1ClampedReasoner, export_hcom1_v2_clamped
+        model = HCOM1ClampedReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
+        print("[hcom1-mm] ENABLED HCOM1 v2 Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
+    else:
+        model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
@@ -635,7 +642,10 @@ def main():
                 loss = torch.zeros((), device=device)
                 pos_sm = (s_sel > 0.5) & s_msk
                 neg_sm = (s_sel <= 0.5) & s_msk
-                for lw, (dec_l, q_vis, q_gap, q_mouth, _, slot_dots, _, _, _) in zip(layer_weights, all_outs):
+                vis_slot_m = (s_r == ROLE_VISION_OBJ) & s_msk & has_vis.unsqueeze(1)
+                pos_vis_m = pos_sm & vis_slot_m
+                neg_vis_m = neg_sm & vis_slot_m
+                for lw, (dec_l, q_vis, q_gap, q_mouth, _, slot_dots, ptr_dots, _, _) in zip(layer_weights, all_outs):
                     l_dec = F.cross_entropy(dec_l, dec, label_smoothing=args.label_smoothing)
                     l_sp = (F.relu(0.75 - slot_dots).square() * pos_sm.float()).sum() / (pos_sm.float().sum() + 1.0)
                     l_sn = (F.relu(slot_dots - 0.03).square() * neg_sm.float()).sum() / (neg_sm.float().sum() + 1.0)
@@ -643,7 +653,9 @@ def main():
                     l_mouth = 1.1 * F.relu(0.86 - (q_mouth * m_v).sum(dim=-1)).square().mean()
                     l_gap = (1.4 * F.relu(0.86 - (q_gap[has_gap] * gap_v[has_gap]).sum(dim=-1)).square().mean()) if has_gap.any() else torch.zeros((), device=device)
                     l_vis = (1.8 * F.relu(0.88 - (q_vis[has_vis] * vis_v[has_vis]).sum(dim=-1)).square().mean()) if has_vis.any() else torch.zeros((), device=device)
-                    loss = loss + lw * (l_dec + 1.8 * l_sp + 2.4 * l_sn + 0.8 * l_soft + l_mouth + l_gap + l_vis)
+                    l_ptr_p = (F.relu(0.75 - ptr_dots).square() * pos_vis_m.float()).sum() / (pos_vis_m.float().sum() + 1.0)
+                    l_ptr_n = (F.relu(ptr_dots - 0.03).square() * neg_vis_m.float()).sum() / (neg_vis_m.float().sum() + 1.0)
+                    loss = loss + lw * (l_dec + 1.8 * l_sp + 2.4 * l_sn + 0.8 * l_soft + l_mouth + l_gap + l_vis + 1.5 * l_ptr_p + 2.0 * l_ptr_n)
 
                 if has_irr.any():
                     loss = loss + 0.5 * (all_outs[-1][8][has_irr] - h_d[has_irr]).pow(2).mean() + 0.12 * (all_outs[-1][0][has_irr] - dec_d[has_irr]).pow(2).mean()
@@ -666,12 +678,15 @@ def main():
                 best_score = score
                 best_ep = ep
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            c_info = ""
+            if use_clamped:
+                c_info = f" | clamp(z1={model.clamped_relay.last_z1_sparsity*100:.1f}%,z2={model.clamped_relay.last_z2_sparsity*100:.1f}%)"
             print(
                 f"  ep {ep:02d}/{args.epochs} | loss={tr_loss/max(1,steps):.4f} "
                 f"| VAL_VIS dec={vv['dec']*100:5.1f}% F1={vv['f1']*100:5.1f}% ptr1={vv['vis_ground_top1']*100:5.1f}% "
                 f"| VAL_CS={vc['dec']*100:4.1f}%/{vc['f1']*100:4.1f}% "
                 f"| VAL_REAL={vr['dec']*100:4.1f}%/{vr['f1']*100:4.1f}% "
-                f"| VAL_CODE={vcd['dec']*100:4.1f}% {'*BEST*' if is_best else ''} | {time.time()-t_tr:.1f}s",
+                f"| VAL_CODE={vcd['dec']*100:4.1f}%{c_info} {'*BEST*' if is_best else ''} | {time.time()-t_tr:.1f}s",
                 flush=True,
             )
 
@@ -694,17 +709,27 @@ def main():
     print(f"  REAL_SESSIONS_BLIND(426): dec={rb['dec']*100:5.1f}% (last {rb_last['dec']*100:5.1f}%) | slot_F1={rb['f1']*100:5.1f}% | trap_rej={rb['trap_rej']*100:5.1f}%")
     print(f"  UNSEEN_3DOM_BLIND (300) : dec={u3['dec']*100:5.1f}% (last {u3_last['dec']*100:5.1f}%) | slot_F1={u3['f1']*100:5.1f}% | trap_rej={u3['trap_rej']*100:5.1f}%")
 
-    # Export exact 649.2 KB HCOM1 FP16 binary + parity JSON (includes both vision & text parity cases!)
-    parity_eps = []
-    for ep in vis_bl[:2] + code_bl[:2]:
-        slots_p = []
-        for s in ep["slots"]:
-            if len(s) == 6:
-                slots_p.append((s[0], s[1], list(s[2])))
-            else:
-                slots_p.append((s[0], s[1], [0.0, 0.0, 0.0, 0.0]))
-        parity_eps.append({"decision": ep["decision"], "goal_vec": ep["goal_vec"], "slots": slots_p})
-    export_hcom1_and_parity(model, {"VisionMM": parity_eps[:2], "CodeRAG": parity_eps[2:]}, parity_eps, Path(args.out_dir), out_name=args.out_name)
+    # Export HCOM1 FP16 binary + parity JSON (includes both vision & text parity cases!)
+    if use_clamped:
+        sample_eps = []
+        for idx_p, ep in enumerate(vis_bl[:3]):
+            slots_p = [(s[0], s[1], list(s[2]) if len(s) == 6 else [0.0, 0.0, 0.0, 0.0], f"vis_s{j}") for j, s in enumerate(ep["slots"])]
+            sample_eps.append((f"VisionMM_{idx_p}", {"goal_vec": ep["goal_vec"], "slots": slots_p}))
+        for idx_p, ep in enumerate(code_bl[:3]):
+            slots_p = [(s[0], s[1], [0.0, 0.0, 0.0, 0.0], f"code_s{j}") for j, s in enumerate(ep["slots"])]
+            sample_eps.append((f"CodeRAG_{idx_p}", {"goal_vec": ep["goal_vec"], "slots": slots_p}))
+        export_hcom1_v2_clamped(model, sample_eps, Path(args.out_dir), out_name=args.out_name)
+    else:
+        parity_eps = []
+        for ep in vis_bl[:2] + code_bl[:2]:
+            slots_p = []
+            for s in ep["slots"]:
+                if len(s) == 6:
+                    slots_p.append((s[0], s[1], list(s[2])))
+                else:
+                    slots_p.append((s[0], s[1], [0.0, 0.0, 0.0, 0.0]))
+            parity_eps.append({"decision": ep["decision"], "goal_vec": ep["goal_vec"], "slots": slots_p})
+        export_hcom1_and_parity(model, {"VisionMM": parity_eps[:2], "CodeRAG": parity_eps[2:]}, parity_eps, Path(args.out_dir), out_name=args.out_name)
 
     report = {
         "best_epoch": best_ep,
