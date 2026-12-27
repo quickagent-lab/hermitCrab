@@ -2909,7 +2909,11 @@ fn run_verify_hcom1_parity(hcom1_path: &Path, parity_json_path: &Path) -> Result
     let raw = fs::read_to_string(parity_json_path)
         .map_err(|e| format!("read hcom1 parity json: {e}"))?;
     let val: Value = serde_json::from_str(&raw).map_err(|e| format!("parse hcom1 parity json: {e}"))?;
-    let cases = val["cases"].as_array().ok_or("missing cases array")?;
+    let cases = val
+        .get("cases")
+        .and_then(Value::as_array)
+        .or_else(|| val.as_array())
+        .ok_or("missing cases array")?;
     let mut max_err = 0.0f32;
     let mut total_ms = 0.0f64;
     for (idx, c) in cases.iter().enumerate() {
@@ -2943,30 +2947,17 @@ fn run_verify_hcom1_parity(hcom1_path: &Path, parity_json_path: &Path) -> Result
             });
         }
         let exp_dec = c["expected_decision"].as_str().unwrap_or("");
-        let exp_qv: Vec<f32> = c["q_visual_target"]
-            .as_array()
-            .ok_or("missing q_visual_target")?
-            .iter()
-            .filter_map(|v| v.as_f64().map(|x| x as f32))
-            .collect();
-        let exp_qg: Vec<f32> = c["q_gap"]
-            .as_array()
-            .ok_or("missing q_gap")?
-            .iter()
-            .filter_map(|v| v.as_f64().map(|x| x as f32))
-            .collect();
-        let exp_qm: Vec<f32> = c["q_mouth_conclusion"]
-            .as_array()
-            .ok_or("missing q_mouth_conclusion")?
-            .iter()
-            .filter_map(|v| v.as_f64().map(|x| x as f32))
-            .collect();
-        let exp_sc: Vec<f32> = c["slot_scores"]
-            .as_array()
-            .ok_or("missing slot_scores")?
-            .iter()
-            .filter_map(|v| v.as_f64().map(|x| x as f32))
-            .collect();
+        let get_f32_arr = |k1: &str, k2: &str| -> Result<Vec<f32>, String> {
+            c.get(k1)
+                .or_else(|| c.get(k2))
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("missing {k1}/{k2}"))
+                .map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|x| x as f32)).collect())
+        };
+        let exp_qv = get_f32_arr("q_visual_target", "ref_q_vis")?;
+        let exp_qg = get_f32_arr("q_gap", "ref_q_gap")?;
+        let exp_qm = get_f32_arr("q_mouth_conclusion", "ref_q_mouth")?;
+        let exp_sc = get_f32_arr("slot_scores", "ref_slot_scores")?;
 
         let t0 = Instant::now();
         let out = m.reason(&goal, &slots);
@@ -2987,8 +2978,13 @@ fn run_verify_hcom1_parity(hcom1_path: &Path, parity_json_path: &Path) -> Result
         }
         max_err = max_err.max(cerr);
         println!(
-            "  [hcom1 parity #{idx}] dec={:14} (py {:14}) | slots={:2} | max_err={cerr:.3e}",
-            out.decision, exp_dec, slots.len()
+            "  [hcom1 parity #{idx}] dec={:14} (py {:14}) | slots={:2} | clamp(z1={:.1}%,z2={:.1}%,live={}) | max_err={cerr:.3e}",
+            out.decision,
+            exp_dec,
+            slots.len(),
+            out.clamp_z1_sparsity * 100.0,
+            out.clamp_z2_sparsity * 100.0,
+            out.clamp_live_floats
         );
         if out.decision != exp_dec {
             return Err(format!("HCOM1 decision mismatch at case {idx}: rust={} py={}", out.decision, exp_dec));
@@ -2998,7 +2994,9 @@ fn run_verify_hcom1_parity(hcom1_path: &Path, parity_json_path: &Path) -> Result
         return Err("HCOM1 0-bit checksum mutated during inference!".into());
     }
     println!(
-        "HCOM1 Parity Summary: cases={} | max_abs_err={:.6e} | avg_cpu_ms={:.3} ms | 0-bit=PASS",
+        "HCOM1 Parity Summary: ver={} | clamped={} | cases={} | max_abs_err={:.6e} | avg_cpu_ms={:.3} ms | 0-bit=PASS",
+        m.version,
+        m.has_clamped_relay(),
         cases.len(),
         max_err,
         total_ms / cases.len().max(1) as f64

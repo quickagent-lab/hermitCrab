@@ -1,219 +1,157 @@
-# HermitCrab（寄居蟹）：面向纯 CPU 记忆与推理的非交换矩阵代数与稀疏算子架构
+# HermitCrab（寄居蟹）：面向纯 CPU 的 `64D / 8×8` 非交换算子大脑与多器官记忆架构
 
-**HermitCrab: Non-Commutative Matrix Algebra, Cayley–Gram Projector Logic, and Sparse Operator-Matrix Reasoning for Pure-CPU Memory and Inference**
+**HermitCrab: A Pure-CPU `64D / 8×8` Non-Commutative Operator-Matrix Brain and Multi-Organ Memory Architecture**
 
 > **语言 / Language**: 本文采用中英文双语学术论文体例编写（Sections in English & 中文）。
 >
 > **正式项目名 / Official Name**: **HermitCrab（寄居蟹）**
 >
-> **权威规范 / Authoritative Specs**: [AGENTS.md](AGENTS.md) · [闭环规格 HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md) · [纯文本蒸馏进度 PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md) · [QuickAgent 集成交接 HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md](docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md)
+> **权威规范 / Authoritative Specs**: [AGENTS.md](AGENTS.md) · [架构与数学白皮书 HERMITCRAB_ARCHITECTURE_AND_MATH.md](docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md) · [闭环规格 HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md) · [纯文本蒸馏进度 PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md) · [QuickAgent 集成交接 HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md](docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md)
 
 ---
 
 ## Abstract / 摘要
 
-**English.** **HermitCrab** is a pure-CPU reasoning and incremental memory architecture implemented in Rust (`hermitcrab_rs/`) with PyTorch-to-Rust bit-level FP16 export pipelines (`scripts/`). Rather than compressing all world knowledge and inference into deep, Softmax-normalized, additive-residual Transformers over a fixed offline vocabulary, HermitCrab separates *perceptual encoding* from *algebraic reasoning* and represents operational states directly as dual-face objects $X \in \mathbb{R}^{64} \cong \mathbb{R}^{8\times 8}$ (and primitive atomic rooms in $\mathbb{R}^3$ / $\mathbb{R}^{3\times 6}$). This paper-style README dissects the **actual mathematics implemented in the codebase**: (i) closed-form $3\times 6$ Moore–Penrose pseudoinversion and Rodrigues $SO(3)$ alignment; (ii) differentiable Cayley–Gram soft projectors $\Pi(B) = I_8 - (I_8 + BB^\top)^{-1}$ with exact matrix-calculus adjoints, $O(1)$ negation, Newton–Schulz crystallization, De Morgan union, and zero-shot contraposition; (iii) non-commutative $8\times 8$ composition algebras, von Neumann regular inverses, and associative hierarchical chain folding; (iv) the compact `HCE1 v7` clause encoder (`6.20 MB`, `1.85 ms` CPU) trained with a three-way negative geometry that separates polarity repulsion, swap separation, and bounded orthogonal distractor hinges; and (v) the single-room `HCOM1` operator-matrix reasoner (`649.2 KB`, `0.583 ms` CPU) featuring Softmax-free $+1$-anchored $\operatorname{ReLU}^2$ routing, left/right/complement bilinear actions, rational quadratic gating, and leave-one-out invariance regularization. We also report frozen blind-benchmark results alongside explicit limitations, anti-shortcut audit findings, and the current architectural freeze policy in [AGENTS.md](AGENTS.md).
+**English.** **HermitCrab** is a pure-CPU, zero-Python reasoning and incremental memory system implemented in Rust (`hermitcrab_rs/`) with PyTorch-to-Rust bit-exact FP16 export pipelines (`scripts/`). Following a **"One Brain, Multiple Organs" (`一脑多官`)** separation, frozen perceptual organs map heterogeneous inputs—text clauses (`HCE1`), desktop UI frames (`HCV1`/`HCW1`/`HCW2`), and contradiction verification pairs (`HNLI`)—onto a shared unit sphere $\mathbb{S}^{127}$, while an incremental SQLite (WAL) engine handles open-vocabulary facts and workspace symbols without mutating neural weights. At the core sits **`HCOM1`**, a compact single-room **`64D` $\cong$ `8×8`** non-commutative operator-matrix reasoner (`649.2 KB` FP16, `0.583 ms` CPU) built without Softmax, blind additive residuals, or wide Transformer FFNs. This paper-style README dissects the **exact mathematics live in the repository**: (i) `64D` $\cong$ $\mathbb{R}^{8\times 8}$ dual-face primitives and strictly non-amplifying caps with closed-form adjoints (`v2::math64`); (ii) `HCE1 v7` (`6.20 MB`, `1.85 ms` CPU) and its three-way negative contrastive geometry separating polarity repulsion, swap separation, and bounded orthogonal distractor hinges; (iii) `HCOM1`'s $+1$-anchored sparse $\operatorname{ReLU}^2$ routing, tri-branch left/right/complement bilinear actions, rational-quadratic gating, explicit nested operator expression (`nested_q_expr`), and leave-one-out invariance regularization; (iv) the cross-modal evidence contracts (`HCRL1`), visual grounding (`HCV1`), contradiction guard (`HNLI`), and four-party V-conflict witness (`memory_engine.rs`). It also documents the intended **"small permanent `8×8` + ephemeral bilateral clamping matrix (`夹逼矩阵`)"** design—explicitly separating what is *currently live* from what is *not yet wired back into `HCOM1`*—alongside zero-leak blind benchmarks, anti-shortcut audit disclosures, and dual licensing.
 
-**中文。** **寄居蟹（HermitCrab）** 是一套以纯 CPU Rust（`hermitcrab_rs/`）为核心、并配备 PyTorch→Rust FP16 位级一致性导出链路（`scripts/`）的记忆与推理架构。与将全部知识与推理耦合进固定词表、多层 Softmax 注意力与盲残差叠加的传统 Transformer 不同，寄居蟹将**表层感知编码**与**代数推理**显式解耦，并以双面等价对象 $X \in \mathbb{R}^{64} \cong \mathbb{R}^{8\times 8}$（以及底层原子空间 $\mathbb{R}^3$ / $\mathbb{R}^{3\times 6}$）作为统一计算货币。本文以论文方式逐项剖析仓库中**已落地的数学实现**：（1）闭式 $3\times 6$ Moore–Penrose 右伪逆与 Rodrigues $SO(3)$ 刚体旋转对齐；（2）可微 Cayley–Gram 软投影算子 $\Pi(B) = I_8 - (I_8 + BB^\top)^{-1}$ 及其精确伴随梯度、$O(1)$ 补元否定、三次 Newton–Schulz 结晶化、德摩根并集与零样本逆否律；（3）非交换 $8\times 8$ 算子合成代数、冯·诺依曼广义逆分类与结合律多跳折叠；（4）体积 `6.20 MB`、单次纯 CPU `1.85 ms` 的 `HCE1 v7` 分句编码器，重点分析其将“极性对跖斥力 / 换位负例 / 有界正交干扰铰链”三路解耦的几何损失；（5）体积 `649.2 KB`、单次纯 CPU `0.583 ms` 的单房 `HCOM1` 算子大脑，包含零 Softmax 的 $+1$ 锚定 $\operatorname{ReLU}^2$ 路由、左乘/右乘/补空间三路双线性作用、有理二次门控以及留一无关项不变性正则。最后给出冻结盲测结果、反作弊审计披露、已知数学边界与双许可声明。
+**中文。** **寄居蟹（HermitCrab）** 是一套以纯 CPU Rust（`hermitcrab_rs/`）为核心、零 Python 运行时依赖、配备 PyTorch→Rust FP16 位级一致性导出链路（`scripts/`）的记忆与推理引擎。系统采用 **「一脑多官」** 解耦架构：只读冻结的感知器官——文本耳朵（`HCE1`）、视觉器官（`HCV1/HCW1/HCW2`）与 NLI 矛盾核验眼（`HNLI`）——将异构输入统一投影到共享单位球 $\mathbb{S}^{127}$；外部 SQLite（WAL）记忆引擎以动态开放词表增量存储事实与代码符号，与神经权重物理分离；核心大脑 **`HCOM1`** 是一个仅 **`649.2 KB`**、纯 CPU **`0.583 ms`** 的单房 **`64D` $\cong$ `8×8`** 非交换算子推理层（零 Softmax、零盲残差、零巨型 Transformer FFN）。本文以论文体例逐项剖析**现役代码中的真实数学实现**：（1）`64D` $\cong$ $\mathbb{R}^{8\times 8}$ 双面原语与严格非放大截断及其解析伴随梯度（`v2::math64`）；（2）`HCE1 v7`（`6.20 MB`、`1.85 ms` CPU）及其将“极性对跖斥力 / 换位负例 / 有界正交干扰铰链”三路解耦的几何损失；（3）`HCOM1` 的 $+1$ 锚定稀疏 $\operatorname{ReLU}^2$ 路由、左乘/右乘/补空间三路双线性作用、有理二次门控、可读嵌套算子式（`nested_q_expr`）与留一不变性正则；（4）跨模态契约（`HCRL1`）、零 Softmax 视觉定位（`HCV1`）、矛盾守卫（`HNLI`）以及四方 V 型冲突判据（`memory_engine.rs`）。此外，本文明确记录了**「长期 `8×8` 算子 + 临时双向夹逼矩阵替代永久大矩阵」**的顶层设计，并如实区分**已落地代码**与**待补回缺口**，最后给出零泄露盲测成绩、反作弊审计与双许可声明。
 
 ---
 
-## 1. Introduction & Design Axioms / 引言与核心公理
+## 1. Architecture & Design Axioms / 总体架构与核心公理
 
 ```mermaid
 flowchart LR
-    T["Raw Text / Code Symbols<br/>原始文本 / 代码符号"] --> E["HCE1 v7 Clause Ear<br/>256D×3L → 128D<br/>(6.20 MB, 1.85 ms CPU)"]
+    T["Text / Code Symbols<br/>文本 / 代码符号"] --> E["HCE1 v7 Text Ear<br/>256D×3L → 128D<br/>(6.20 MB, 1.85 ms CPU)"]
+    I["256×256 UI Frame<br/>桌面截图"] --> V["HCV1/HCW2 Vision Organ<br/>16×16 patches → 128D<br/>(zero-Softmax grounding)"]
     E --> DB["SQLite WAL Memory Engine<br/>memory_engine.rs<br/>Open Vocab + Incremental Sync"]
-    DB --> S["Candidate Evidence Slots<br/>{v_j ∈ S^127, meta_j ∈ R^4, role_j}"]
-    S --> O["HCOM1 Single-Room Reasoner<br/>64D ≅ 8×8, L=4, H=4<br/>(649.2 KB, 0.583 ms CPU)"]
-    O --> D["Decision (5-way) / q_gap / q_mouth<br/>Sparse Slot Scores / Operator Tree"]
+    DB --> S["Shared Evidence Slots (S^127)<br/>{ROLE_GOAL, TEXT_RULE, VISION_OBJ, HISTORY_DONE}"]
+    V --> S
+    S --> O["HCOM1 Single-Room Brain<br/>64D ≅ 8×8, L=4, H=4<br/>(649.2 KB, 0.583 ms CPU)"]
+    O --> D["5-way Decision / q_gap / q_mouth<br/>Sparse Slot Scores / nested_q_expr"]
     D -->|"q_gap (Hop-2 recall)"| DB
+    D -->|"Contradiction check"| N["HNLI v1 Cross-Encoder<br/>[neutral, entail, contradict]"]
     D -->|"ASK_TEACHER"| Q["External Teacher<br/>(Verification & Online Distill)"]
     Q -->|"Verified commit"| DB
-
-    subgraph V2["HermitCrab V2 Pure Algebraic Core (src/v2/ + src/math3d.rs)"]
-        M3["3D / 3×6<br/>SO(3) & M^+"]
-        M8["64D ≅ 8×8<br/>InnerAlgebra8 & GL(8)"]
-        PJ["Cayley–Gram Projectors<br/>Π(B) = I_8 - (I_8+BB^T)^{-1}"]
-        HF["Hierarchical Folding<br/>H2 → H1 → L1..L4"]
-    end
 ```
 
-Three structural hypotheses govern the repository (codified as hard invariants in [AGENTS.md](AGENTS.md) and [HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md)):
+Three structural invariants govern the reasoning core ([AGENTS.md](AGENTS.md), [docs/HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md)):
 
-1. **Non-dilution via sparse silencing (严禁平均值稀释).** Standard Softmax distributes nonzero probability mass across irrelevant tokens/slots. Inside the reasoning modules (`HCOM1`, `ProjectorLogicRoom`, `OnlineTransformGeometry`), HermitCrab enforces shifted squared-rectifier activations $[z]_+^2$ and unnormalized or $+1$-anchored denominators so irrelevant items map strictly to $0$ without diluting a single decisive contradiction or prerequisite signal.
-2. **No blind cross-space residual addition (严禁跨空间盲残差相加).** Local 3D rooms and $8\times 8$ operator slots carry distinct coordinate bases. Adding vectors across unaligned frames ($x + \operatorname{Attn}(x)$) mixes incompatible coordinates. Instead, HermitCrab uses explicit rigid alignment ($SO(3)$), matrix actions ($M X$, $X M$, $(I_8 - M)X$), or channel concatenation with an explicit reference slot ($[X_i; Y_L; Y_R; Y_C; X_i^{(0)}]$).
-3. **Zero hardcoded semantic bridges & bit-exact freezing (零硬编码词桥与 0-bit 冻结).** Hand-authored synonym tables, bilingual code dictionaries, and heuristic keyword triggers are prohibited. Persisted neural organs carry deterministic FNV-1a checksums (`verify_frozen_0bit()`) and are strictly decoupled from per-workspace incremental SQLite memory.
+1. **Zero Softmax dilution in reasoning (推理层零 Softmax 稀释).** Standard Softmax forces positive weights summing to $1$, injecting nonzero mass into irrelevant evidence. Inside `HCOM1`, `HCRL1`, `HCV1`, and `memory_engine.rs`, HermitCrab uses shifted squared-rectifier activations $[z]_+^2$ and either unnormalized or $+1$-anchored denominators so unmatched items map strictly to $0$.
+2. **No blind additive residuals across unaligned spaces (严禁跨空间盲残差相加).** Distinct role projections and operator slots are never summed blindly via $x + \operatorname{Attn}(x)$. `HCOM1` combines states through explicit non-commutative matrix actions ($MX$, $XM$, $(I_8 - M)X$) and channel concatenation with an explicit initial-state slot ($[X_i; Y_L; Y_R; Y_C; X_i^{(0)}]$).
+3. **Matrix scale discipline: small permanent, ephemeral large (长期留小，临时用大).** Rather than inflating permanent model weights into large dense matrices (e.g., dense `16×16` increases `HCOM1` parameters by $\sim 14\times$ to $\sim 9\text{ MB}$), the design keeps **`64D` $\cong$ `8×8`** as the permanent operator currency and uses a **temporary bilateral clamping matrix (`夹逼矩阵`)** only at inference time to absorb multi-hop interaction, crystallizing back into `8×8` before immediate deallocation.
+4. **Zero hardcoded semantic bridges & 0-bit freezing (零硬编码词桥与 0-bit 冻结).** Read-only weights carry deterministic FNV-1a checksums (`verify_frozen_0bit()`), strictly decoupled from per-workspace incremental SQLite memory.
 
-> **Architectural Honesty Note / 架构诚实声明.** Inside the *frozen sensory ear* `HCE1` (`clause_hippo_256.rs`), standard Softmax self-attention and residual additions are **explicitly retained** solely to map variable-length character sequences into unit vectors $v \in \mathbb{S}^{127}$; all *algebraic reasoning, routing, logic, and memory* layers (`HCOM1`, `v2/*`, `memory_engine.rs`) obey the zero-Softmax, non-residual regime. Likewise, the repository is currently under an explicit **formal-training freeze** governed by [AGENTS.md §0](AGENTS.md) (isolated, reproducible research experiments and static verification are permitted; formal training requires explicit phase sign-off).
-
----
-
-## 2. Mathematical Dissection of Implemented Modules / 核心数学实现剖析
-
-### 2.1 Primitive 3D Geometry, Pseudoinversion, and $SO(3)$ Alignment
-
-*Source*: [hermitcrab_rs/src/math3d.rs](hermitcrab_rs/src/math3d.rs)
-
-At the lowest atomic level, a local relational room projects $6$-dimensional contextual features into $3$-dimensional unit coordinates via $M \in \mathbb{R}^{3\times 6}$. Exact inversion and cross-room frame alignment use three closed-form primitives (in `f64`):
-
-1. **Non-amplifying radial segment gate** (`nonlinear_gate`, L56–L62):
-   $$\gamma(s) = \frac{s}{\sqrt{s^2 + \varepsilon_g}}, \qquad s = \|x\|_2, \quad \gamma(0) = 0, \quad 0 \le \gamma(s) < 1.$$
-2. **Regularized Moore–Penrose right pseudoinverse** (`pinv3x6`, L140–L160):
-   $$M^+ = M^\top \bigl(MM^\top + 10^{-10} I_3\bigr)^{-1} \in \mathbb{R}^{6\times 3},$$
-   computed analytically via the exact cofactor inverse `inv3x3` (L117–L137, singular guard $|\det| < 10^{-12}$).
-3. **Rodrigues $SO(3)$ geodesic alignment** (`align_so3_single`, `rodrigues_so3`, L163–L197):
-   For unit vectors $u, v \in \mathbb{S}^2$, define $d = \operatorname{clip}(\langle u, v\rangle, -1, 1)$. Setting $k = \widehat{u \times v}$ and $\theta = \arccos(d)$ (with the antipodal branch $d < -1 + 10^{-8}$ choosing an orthogonal reference axis $e \in \{e_1, e_2\}$ and $\theta = \pi$), the rotation matrix is:
-   $$R(k, \theta) = \cos\theta\, I_3 + (1 - \cos\theta)\, k k^\top + \sin\theta\, [k]_\times \in SO(3),$$
-   guaranteeing $R^\top R = I_3$, $\det(R) = +1$, and $Ru = v$ without iterative optimization.
+> **Implementation Status & Honesty Note / 现役状态诚实说明.**
+> - Within the *frozen surface encoder* `HCE1` (`clause_hippo_256.rs`) and `HNLI` (`nli_cross.rs`), standard Softmax self-attention and residual additions are **retained strictly inside perceptual encoding** to map raw character sequences onto $\mathbb{S}^{127}$ or 3-way OvR logits; *reasoning, routing, grounding, and memory* obey the zero-Softmax regime.
+> - **Clamping matrix status**: Restored in [hermitcrab_rs/src/v2/clamped_relay.rs](hermitcrab_rs/src/v2/clamped_relay.rs) and now **live in `HCOM1 v2` (`hcom1_operator.rs` + `scripts/hcom1_clamped_v2.py`, `780.0 KB` FP16, `0.905 ms` CPU, `0-bit PASS`, `clamp_live_floats == 0`)** while keeping full backward compatibility with `HCOM1 v1` (`649.2 KB`).
+> - **Training policy**: Formal training remains gated by [AGENTS.md §0](AGENTS.md).
 
 ---
 
-### 2.2 Unified $64\text{D} \cong \mathbb{R}^{8\times 8}$ Dual-Face Primitives & Non-Amplifying Caps
+## 2. Mathematical Dissection of Live Code / 现役核心数学实现剖析
+
+### 2.1 Unified `64D` $\cong$ $\mathbb{R}^{8\times 8}$ Dual-Face Primitives (`v2::math64`)
 
 *Source*: [hermitcrab_rs/src/v2/math64.rs](hermitcrab_rs/src/v2/math64.rs)
 
-Every V2 vector $v \in \mathbb{R}^{64}$ folds with zero copy into an $8\times 8$ matrix $M = \operatorname{mat}_8(v)$ via $M_{ab} = v_{8a+b}$ (`vec64_to_mat8` / `mat8_to_vec64`, constants $D=64$, $S=8$, $\varepsilon_n = 10^{-4}$). All normalization and bounding operators have exact analytical backward passes:
+Every V2 vector $v \in \mathbb{R}^{64}$ folds with zero copy into an $8\times 8$ matrix $M = \operatorname{mat}_8(v)$ via $M_{ab} = v_{8a+b}$ (`vec64_to_mat8` / `mat8_to_vec64`, constants $D=64$, $S=8$, $\varepsilon_n = 10^{-4}$). All normalization and bounding operators provide exact analytical adjoints in `f64`:
 
-| Primitive | Forward Map $y = f(v)$ | Exact Analytical Adjoint $\partial \mathcal{L} / \partial v$ | Key Property |
+| Primitive | Forward Map $y = f(v)$ | Exact Analytical Adjoint $\partial \mathcal{L}/\partial v$ | Property |
 | --- | --- | --- | --- |
 | `smooth_unit64` | $y = v / \rho,\; \rho = \sqrt{\varepsilon_n^2 + \|v\|_2^2}$ | $g_v = \rho^{-1} g_y - \rho^{-3}\langle g_y, v\rangle v$ | $C^\infty$ at $v=0$; approaches $\mathbb{S}^{63}$ for $\|v\| \gg \varepsilon_n$ |
-| `radial_cap64` | $y = s v,\; s = (1 + \rho / c)^{-1}$ | $g_v = s g_y - \frac{s^2}{c\rho}\langle g_y, v\rangle v$ | Strictly preserves $0 \mapsto 0$ while bounding sparse $\operatorname{ReLU}^2$ bursts |
-| `soft_cap64` | $y = v / \delta,\; \delta = \sqrt{1 + \|v\|_2^2 / r_{\max}^2}$ | $g_v = \delta^{-1} g_y - \frac{\langle g_y, v\rangle}{r_{\max}^2 \delta^3} v$ | **Strictly non-amplifying**: $\|y\|_2 \le \min(\|v\|_2, r_{\max})$ everywhere |
-| `bridge64_to_gl8` | $M = I_8 + \alpha \operatorname{mat}_8(r)$ | linear in $r$ | Identity-anchored perturbation in $GL(8)$ (invertible for small $\alpha\|r\|_2$) |
+| `radial_cap64` | $y = s v,\; s = (1 + \rho / c)^{-1}$ | $g_v = s g_y - \frac{s^2}{c\rho}\langle g_y, v\rangle v$ | Preserves $0 \mapsto 0$ while bounding sparse $\operatorname{ReLU}^2$ bursts |
+| `soft_cap64` | $y = v / \delta,\; \delta = \sqrt{1 + \|v\|_2^2 / r_{\max}^2}$ | $g_v = \delta^{-1} g_y - \frac{\langle g_y, v\rangle}{r_{\max}^2 \delta^3} v$ | **Strictly non-amplifying**: $\|y\|_2 \le \min(\|v\|_2, r_{\max})$ |
+| `bridge64_to_gl8` | $M = I_8 + \alpha \operatorname{mat}_8(r)$ | linear in $r$ | Identity-anchored perturbation in $GL(8)$ |
+| `mat8_lie_op` | $M = (1 - 0.65g)I_8 + 1.25g\,\operatorname{mat}_8(e)$ | linear in $e$ | Gated Lie-like interpolation away from identity |
 
-The non-amplifying invariant of `soft_cap64` is immediate: since $\delta = \sqrt{1 + \|v\|_2^2/r_{\max}^2} \ge 1$ and $\delta \ge \|v\|_2/r_{\max}$, we have $\|y\|_2 = \|v\|_2 / \delta \le \|v\|_2$ (zero free energy injected into noise) and $\|y\|_2 < r_{\max}$ (prevents blow-up under iterated matrix multiplication).
-
----
-
-### 2.3 Differentiable Cayley–Gram Projector Logic (`ProjectorLogicRoom`)
-
-*Source*: [hermitcrab_rs/src/v2/projector_logic.rs](hermitcrab_rs/src/v2/projector_logic.rs)
-
-Instead of encoding propositions as points in Euclidean space, each concept $P$ inside an independent $8\times 8$ domain room is parameterized by an unconstrained matrix $B_P \in \mathbb{R}^{8\times 8}$ and mapped to a symmetric soft orthogonal projector via the **Cayley–Gram parameterization** (`build_projector`, L35–L41):
-
-$$\Pi(B) = I_8 - K, \qquad K = \bigl(I_8 + B B^\top\bigr)^{-1} \succ 0.$$
-
-**Spectral guarantee.** Because $BB^\top \succeq 0$, $I_8 + BB^\top$ is strictly symmetric positive definite (always invertible). If $\lambda_i \ge 0$ are eigenvalues of $BB^\top$, then $\Pi(B)$ is symmetric with eigenvalues $\mu_i = \frac{\lambda_i}{1+\lambda_i} \in [0, 1)$, so rank grows smoothly with evidence and never blows up.
-
-**Exact matrix-calculus adjoint (`projector_bwd`, L45–L49).** Using $d\Pi = -dK = K (dB\,B^\top + B\,dB^\top) K$ and cyclic invariance of trace with $K^\top = K$:
-
-$$\langle G_\Pi, d\Pi\rangle = \operatorname{tr}\!\bigl(G_\Pi^\top K\, dB\, B^\top K\bigr) + \operatorname{tr}\!\bigl(G_\Pi^\top K B\, dB^\top K\bigr) = \bigl\langle 2\, K\,\operatorname{sym}(G_\Pi)\,K\, B,\; dB \bigr\rangle,$$
-
-where $\operatorname{sym}(G_\Pi) = \frac{1}{2}(G_\Pi + G_\Pi^\top)$. This matches `mat8_scale(&mat8_mul(&mid, b), 2.0)` line for line.
-
-**Boolean algebra & zero-shot contraposition.** Over crystallized projectors obtained by 3 iterations of the cubic Newton–Schulz map $X_{t+1} = 3X_t^2 - 2X_t^3$ (`crystallize_proj`, L59–L67, which sharpens $\mu \in (0.5, 1) \to 1$ and $(0, 0.5) \to 0$ with fixed points at $0, 1$):
-
-- **Negation ($O(1)$, `negate_proj`)**: $\Pi_{\neg P} = I_8 - \Pi_P$.
-- **Conjunction (`intersect_proj`)**: von Neumann alternating projection initialized at $X_0 = \Pi_P \Pi_Q \Pi_P$ with 12 iterations $X_{t+1} = \Pi_P \Pi_Q X_t \Pi_P$.
-- **Disjunction (`union_proj`)**: exact De Morgan duality $\Pi_{P \vee Q} = I_8 - \bigl((I_8 - \Pi_P) \wedge (I_8 - \Pi_Q)\bigr)$.
-- **Undiluted implication violation (`implies_violation`)**: $V(P \Rightarrow Q) = \|\Pi_Q \Pi_P - \Pi_P\|_F^2$ (measured in *subspace dimensions*, strictly $\approx 0$ iff $P \subseteq Q$, and $\ge 1$ for even a single counterexample dimension).
-- **Undiluted compatibility volume (`compatible_volume`)**: $C(P, Q) = \|\Pi_Q \Pi_P\|_F^2$ (strictly $0$ iff $P \wedge Q = \emptyset$).
-
-**Theorem (Zero-Shot Contraposition).** *For symmetric idempotent projectors $\Pi_P, \Pi_Q$:*
-$$\Pi_Q \Pi_P = \Pi_P \iff (I_8 - \Pi_Q)\Pi_P = 0 \stackrel{(\cdot)^\top}{\iff} \Pi_P(I_8 - \Pi_Q) = 0 \iff (I_8 - \Pi_P)(I_8 - \Pi_Q) = I_8 - \Pi_Q.$$
-*Hence enforcing only forward 1-hop implications $P \Rightarrow Q$ during training yields arbitrary-hop contrapositives $\neg Q \Rightarrow \neg P$ as an algebraic identity.*
-
-**Training objective (`ProjectorLogicRoom::loss_and_grad`, L307–L374).** Given forward edges $\mathcal{E}$ and unrelated branch pairs $\mathcal{D}$:
-$$\mathcal{L}_{\text{proj}} = \frac{1}{2}\sum_{(p,q)\in\mathcal{E}} \|\Pi_q \Pi_p - \Pi_p\|_F^2 + \frac{w_{\text{idem}}}{2}\sum_i \|\Pi_i^2 - \Pi_i\|_F^2 + \sum_i \bigl([1 - \operatorname{tr}(\Pi_i)]_+^2 + [\operatorname{tr}(\Pi_i) - 6.5]_+^2\bigr) + \frac{0.85}{2}\sum_{(a,b)\in\mathcal{D}} [\langle \Pi_a, \Pi_b\rangle_F]_+^2.$$
-Here the soft trace bounds $1.0 \le \operatorname{tr}(\Pi_i) \le 6.5$ prevent trivial zero collapse or full-space rank-8 saturation while leaving intermediate concept ranks free to reflect extensional breadth.
+`math64.rs` also provides exact Gaussian-elimination inversion with partial pivoting (`mat8_inv`) for bidirectional $GL(8)$ loop audits ($M^{-1}Mx = x$), plus FNV-1a checksumming for `0-bit` freeze verification.
 
 ---
 
-### 2.4 Non-Commutative Operator Algebra & Hierarchical Chain Folding
-
-*Sources*: [hermitcrab_rs/src/v2/inner_algebra.rs](hermitcrab_rs/src/v2/inner_algebra.rs), [hermitcrab_rs/src/v2/hierarchical_folding.rs](hermitcrab_rs/src/v2/hierarchical_folding.rs)
-
-Unlike symmetric projectors, directed relations ($A \text{ acts on } B \ne B \text{ acts on } A$) require **non-commutative multiplication**. `InnerAlgebra8` assigns each relation $r$ a matrix $M_r \in \mathbb{R}^{8\times 8}$ and trains composition rules $(a, b \mapsto c)$ with soft-capped products $\widetilde{P}_{ab} = \operatorname{cap}_r(M_a M_b)$ (`composition_rule_loss_and_grad`, L127–L200):
-
-$$\mathcal{L}_{\text{comp}}(a,b,c) = \frac{1}{2}\|\widetilde{P}_{ab} - M_c\|_F^2 + \frac{0.25}{2}\sum_{idx \in \{a,b,c\}} [1.2 - \|M_{idx}\|_F]_+^2 + 0.0002\sum_{idx} \|M_{idx}\|_F^2 + \frac{w_{\perp}}{2}\sum_{k \ne c} \bigl[|\cos_F(M_c, M_k)| - m_{\perp}\bigr]_+^2.$$
-
-The one-sided Frobenius floor $\|M\|_F \ge 1.2$ eliminates trivial zero-matrix solutions ($0 \cdot 0 = 0$) without penalizing higher-rank idempotents ($\|P\|_F = \sqrt{\operatorname{rank}(P)}$). At query time, `solve_algebraic_reverse` (L388–L435) classifies relational inverses algebraically without hardcoded tables:
-
-1. **Exact self-return retraction** (`SelfReturnRetraction`): $\max\bigl(\cos_F(\widetilde{OM}, M_{\text{self}}),\; \cos_F(\widetilde{MO}, M_{\text{self}})\bigr) > 0.78$.
-2. **Von Neumann regular inverse** (`VonNeumannRegular`, explicitly excluding idempotents where $\cos_F(\widetilde{M^2}, M) > 0.80$): $\min\bigl(\cos_F(\widetilde{MOM}, M),\; \cos_F(\widetilde{OMO}, O)\bigr) > 0.75$.
-
-In `HierarchicalFoldingEngine`, associativity $(M_4 M_3)(M_2 M_1) = M_4 M_3 M_2 M_1$ compresses verified 4-hop causal chains into 2-hop macro operators $H_1$ and 1-step super-concepts $H_2$. Each candidate macro must pass a **bidirectional $GL(8)$ loop audit** (`verify_gl8_bidirectional_loop`, L159–L165) using exact Gaussian elimination inverse `mat8_inv`: $\cos(x,\; M^{-1} M x) > 0.9999$. Background identity drift is stripped by centering: $\Delta M_4 = M_4 M_3 M_2 M_1 - I_8$. At inference time, `infer_4hop_with_early_stop` tries $H_2$ (1 step) $\to$ $H_1$ (2 steps) $\to$ primitive $L_{1..4}$ (4 steps), gracefully falling back on partial mismatches.
-
----
-
-### 2.5 `HCE1 v7`: Compact Clause Ear & Three-Way Negative Geometry
+### 2.2 `HCE1 v7`: Compact Text Ear & Three-Way Negative Geometry
 
 *Sources*: [hermitcrab_rs/src/hippocampus_v2/clause_hippo_256.rs](hermitcrab_rs/src/hippocampus_v2/clause_hippo_256.rs), [scripts/train_hippo1_v7_orth_a100.py](scripts/train_hippo1_v7_orth_a100.py)
 
-`HCE1` is a compact character-level dual-encoder (`vocab -> d_model=256, L=3, H=4, d_h=64, ffn_dim=1024, max_rel_dist=16, max_seq_len=96, out_dim=128`, exported in FP16 as `6.20 MB` with magic `HCE1`). Lowercasing ASCII stabilizes code identifiers (`camelCase` / `snake_case`). Each layer uses pre-RMSNorm, relative-position-biased multi-head attention, and a **$\frac{1}{2}\operatorname{ReLU}^2$ FFN** (`0.5 * x^2` for `x > 0`), followed by final RMSNorm, **sum pooling + $\ell_2$ normalization** (note: `clause_hippo_256.rs:L498` comment mentions "energy-weighted pooling", whereas the actual implemented code on L499–L511 performs unweighted sum pooling followed by $\ell_2$ unit projection), and separate linear heads $W_K, W_Q \in \mathbb{R}^{128\times 256}$ onto the unit sphere $\mathbb{S}^{127}$.
+`HCE1` is a compact character-level dual-encoder (`d_model=256, L=3, H=4, d_h=64, ffn_dim=1024, max_rel_dist=16, max_seq_len=96, out_dim=128`, FP16 `6.20 MB`, magic `HCE1`). ASCII letters are lowercased for identifier stability (`camelCase` / `snake_case`). Each layer applies pre-RMSNorm, relative-position-biased multi-head attention, and a **$\frac{1}{2}\operatorname{ReLU}^2$ FFN**, followed by final RMSNorm, **sum pooling + $\ell_2$ unit normalization** *(implementation note: `clause_hippo_256.rs:L498` comment says "energy-weighted pooling", while L499–L511 perform unweighted sum pooling before unit normalization)*, and decoupled projections $W_K, W_Q \in \mathbb{R}^{128\times 256}$ onto $\mathbb{S}^{127}$.
 
-**Geometric diagnosis (`v6` $\to$ `v7`).** In `v6`, benign same-domain irrelevant distractors $d$ were concatenated into global InfoNCE negative keys alongside true contradictions. This drove their cosine similarity with queries down to $-0.41$ — occupying the *antipodal hemisphere* reserved for logical negation — which warped $\mathbb{S}^{127}$ and collapsed short zero-lexical colloquial recall from `60.0%` down to `37.5%`.
+**Geometric root-cause fix (`v6` $\to$ `v7`).** In `v6`, benign same-domain distractors $d$ were concatenated into global InfoNCE negative keys alongside true contradictions. That pushed distractors to $\cos \approx -0.41$, invading the *antipodal hemisphere* reserved for logical negation and causing short zero-lexical colloquial recall to drop from `60.0%` to `37.5%`.
 
-**`v7` decoupled three-way negative loss (`compute_loss_v7`, L111–L204).** With learnable inverse temperature $s = \operatorname{clip}(e^\alpha, 2, 30)$, positive pair $(q, k^+)$, alternate paraphrase $k_{\text{alt}}^+$, true polarity contradiction $k^{\neg}$, swap/direction negative $k^{\text{sw}}$, and same-domain distractor $d$ (*strictly excluded* from InfoNCE `all_keys`):
+**Decoupled three-way negative loss (`compute_loss_v7`, L111–L204).** With learnable inverse temperature $s = \operatorname{clip}(e^\alpha, 2, 30)$, positive pair $(q, k^+)$, alternate paraphrase $k_{\text{alt}}^+$, contradiction $k^{\neg}$, swap/direction negative $k^{\text{sw}}$, and distractor $d$ (*strictly excluded* from InfoNCE `all_keys`):
 
 $$\mathcal{L}_{\text{HCE1-v7}} = \mathcal{L}_{\text{NCE}}(q, k^+, k_{\text{alt}}^+, k^{\neg}, k^{\text{sw}}) + 1.5\,\mathcal{L}_{\text{pos}} + 2.8\,\mathcal{L}_{\text{pol}} + 1.8\,\mathcal{L}_{\text{swap}} + \mathcal{L}_{\text{distr}},$$
 
-where:
 - **Positive alignment**: $\mathcal{L}_{\text{pos}} = [0.85 - \langle q, k^+\rangle]_+^2 + 0.4[0.85 - \langle q_{\text{alt}}, k^+\rangle]_+^2 + 0.4[0.85 - \langle k_{\text{alt}}^+, k^+\rangle]_+^2$.
-- **Antipodal polarity repulsion** ($m_p = 0.72$): $\mathcal{L}_{\text{pol}} = 1.2[\langle q, k^{\neg}\rangle + m_p]_+^2 + 1.8[\langle k^+, k^{\neg}\rangle + m_p]_+^2 + 1.0[\langle k_{\text{alt}}^+, k^{\neg}\rangle + m_p]_+^2$ (drives true contradictions toward $\cos \le -0.72$).
-- **Swap / direction / unseen-symbol margin**: $\mathcal{L}_{\text{swap}} = 1.4[\langle q, k^{\text{sw}}\rangle - 0.05]_+^2 + 1.6[\langle k^+, k^{\text{sw}}\rangle - 0.12]_+^2$.
+- **Antipodal polarity repulsion** ($m_p = 0.72$): $\mathcal{L}_{\text{pol}} = 1.2[\langle q, k^{\neg}\rangle + m_p]_+^2 + 1.8[\langle k^+, k^{\neg}\rangle + m_p]_+^2 + 1.0[\langle k_{\text{alt}}^+, k^{\neg}\rangle + m_p]_+^2$.
+- **Swap / direction / unseen-symbol separation**: $\mathcal{L}_{\text{swap}} = 1.4[\langle q, k^{\text{sw}}\rangle - 0.05]_+^2 + 1.6[\langle k^+, k^{\text{sw}}\rangle - 0.12]_+^2$.
 - **Bounded orthogonal distractor hinge** (zero gradient strictly inside $[-0.15, 0.05]$):
   $$\mathcal{L}_{\text{distr}} = 0.9\,[\langle q, d\rangle - 0.05]_+^2 + 0.4\,[\langle k^+, d\rangle - 0.12]_+^2 + 0.25\,[-0.15 - \langle q, d\rangle]_+^2.$$
-  The lower guard $[-0.15 - \langle q, d\rangle]_+^2$ explicitly protects the antipodal negation hemisphere from being polluted by benign distractors.
+  The lower hinge $[-0.15 - \langle q, d\rangle]_+^2$ explicitly guards the antipodal negation hemisphere against benign same-domain distractors.
 
 ---
 
-### 2.6 `HCOM1`: Single-Room `64D / 8×8` Operator-Matrix Reasoner
+### 2.3 `HCOM1`: Single-Room `64D / 8×8` Non-Commutative Operator Brain
 
-*Sources*: [hermitcrab_rs/src/hcom1_operator.rs](hermitcrab_rs/src/hcom1_operator.rs), [scripts/train_hcom1_text_flywheel_a100.py](scripts/train_hcom1_text_flywheel_a100.py)
+*Sources*: [hermitcrab_rs/src/hcom1_operator.rs](hermitcrab_rs/src/hcom1_operator.rs), [scripts/train_hcom1_8x8_a100.py](scripts/train_hcom1_8x8_a100.py), [scripts/train_hcom1_text_flywheel_a100.py](scripts/train_hcom1_text_flywheel_a100.py)
 
-`HCOM1` (`649.2 KB` FP16, magic `HCM1`, `in_dim=128`, `meta_dim=4`, $D=64 \cong 8\times 8$, $L=4$ layers, $H=4$ heads, $d_h=16$) reasons over a goal slot ($i=0$) and $n$ evidence slots ($i=1\dots n$) encoded by `HCE1`. Each slot is role-projected via $W_{\text{role}(i)} [v_i; m_i] + b_{\text{role}(i)}$ and $\operatorname{RMSNorm}$-ed into $X_i^{(0)} \in \mathbb{R}^{8\times 8}$.
+`HCOM1` (`649.2 KB` FP16, magic `HCM1`, `in_dim=128`, `meta_dim=4`, $D=64 \cong 8\times 8$, $L=4$, $H=4$, $d_h=16$) processes a goal slot ($i=0$) and $n$ evidence slots ($i=1\dots n$) in a **single shared `8×8` parameter workspace**. Each slot enters through a dedicated role projection $W_{\text{role}(i)} [v_i; m_i] + b_{\text{role}(i)}$ and $\operatorname{RMSNorm}$ into $X_i^{(0)} \in \mathbb{R}^{8\times 8}$.
 
-**Step 1: Softmax-free $+1$-anchored sparse $\operatorname{ReLU}^2$ operator routing** (`sparse_route_8x8`, L372–L440). For each layer and side $\sigma \in \{L, R\}$, compute $q_i = W_Q^{(\sigma)} X_i$, $k_j = W_K^{(\sigma)} X_j$, and operator matrices $O_j^{(\sigma)} = \operatorname{cap}_3(W_M^{(\sigma)} X_j)$. For head $h \in \{1,\dots,4\}$ with offset $\tau_{\text{qk}} = 0.20$:
+**Step 1 — Softmax-free $+1$-anchored sparse $\operatorname{ReLU}^2$ routing** (`sparse_route_8x8`, L372–L440). For each layer and side $\sigma \in \{L, R\}$, compute $q_i = W_Q^{(\sigma)} X_i$, $k_j = W_K^{(\sigma)} X_j$, and operator matrices $O_j^{(\sigma)} = \operatorname{cap}_3(W_M^{(\sigma)} X_j)$. With $\tau_{\text{qk}} = 0.20$:
 
 $$w_{ij}^{(h)} = \left[\frac{\langle q_i^{(h)}, k_j^{(h)}\rangle}{\sqrt{d_h}} - \tau_{\text{qk}}\right]_+^2, \qquad \bar{w}_{ij} = \frac{1}{H}\sum_{h=1}^H \frac{w_{ij}^{(h)}}{1 + \sum_{u=0}^{n} w_{iu}^{(h)}}.$$
 
-Unlike Softmax, the $+1$ denominator anchor guarantees $\sum_j \bar{w}_{ij} < 1$ and allows unmatched queries to route strictly zero mass ($\bar{w}_{ij} = 0$). The effective composed operator is $M_{\text{eff}, i}^{(\sigma)} = \operatorname{cap}_3\!\left(\sum_j \bar{w}_{ij} O_j^{(\sigma)}\right)$.
+The $+1$ denominator anchor breaks the Softmax simplex constraint: $\sum_j \bar{w}_{ij} < 1$, allowing unmatched queries to emit strictly **zero mass**. The composed effective operator is $M_{\text{eff}, i}^{(\sigma)} = \operatorname{cap}_3\!\left(\sum_j \bar{w}_{ij} O_j^{(\sigma)}\right)$.
 
-**Step 2: Tri-branch non-commutative $8\times 8$ bilinear action** (`reason`, L466–L498). Every slot undergoes three distinct algebraic operations:
+**Step 2 — Tri-branch non-commutative $8\times 8$ bilinear action** (`reason`, L466–L498):
 
-$$Y_{L,i} = \operatorname{cap}_3\bigl(M_{\text{eff}, i}^{(L)} X_i\bigr), \qquad Y_{R,i} = \operatorname{cap}_3\bigl(X_i M_{\text{eff}, i}^{(R)}\bigr), \qquad Y_{C,i} = \operatorname{cap}_3\bigl((I_8 - M_{\text{eff}, i}^{(L)}) X_i\bigr),$$
+$$Y_{L,i} = \operatorname{cap}_3\bigl(M_{\text{eff}, i}^{(L)} X_i\bigr), \qquad Y_{R,i} = \operatorname{cap}_3\bigl(X_i M_{\text{eff}, i}^{(R)}\bigr), \qquad Y_{C,i} = \operatorname{cap}_3\bigl((I_8 - M_{\text{eff}, i}^{(L)}) X_i\bigr).$$
 
-corresponding respectively to forward rule composition ($Y_L$), inverse/history cancellation sensitive to order ($Y_R$), and subspace complement / unexplained gap ($Y_C$). Rather than blind additive residual $X_i + \Delta$, the five matrices are concatenated into $c_i = [X_i;\, Y_{L,i};\, Y_{R,i};\, Y_{C,i};\, X_i^{(0)}] \in \mathbb{R}^{320}$ and passed through a **bounded rational-quadratic gate**:
+Here $Y_L$ models forward rule composition, $Y_R$ models order-sensitive inverse/history cancellation ($MX \ne XM$), and $Y_C$ acts as a complement/residual-gap branch *(note: because $M_{\text{eff}, i}^{(L)}$ is only Frobenius-capped rather than constrained to an idempotent projector, $I_8 - M_{\text{eff}, i}^{(L)}$ is a learned shift complement, not a strict orthogonal projector complement)*. The five matrices concatenate into $c_i = [X_i;\, Y_{L,i};\, Y_{R,i};\, Y_{C,i};\, X_i^{(0)}] \in \mathbb{R}^{320}$ and pass through a **bounded rational-quadratic gate**:
 
 $$z_g = W_g c_i + b_g, \qquad \tilde{g} = \frac{1}{2}[z_g]_+^2, \qquad g = \frac{\tilde{g}}{1 + \tilde{g}} \in [0, 1), \qquad X_i^{(\ell+1)} = \operatorname{RMSNorm}_{64}\!\bigl(g \odot (W_v c_i + b_v)\bigr).$$
 
-**Step 3: Multi-head readout & explicit operator expression tree.** From $h_{\text{goal}} = X_0^{(L)}$:
+**Step 3 — Multi-head readout & nested operator expression.** From $h_{\text{goal}} = X_0^{(L)}$:
 - **5-way decision logits**: $\texttt{ACT\_DIRECT} \mid \texttt{ACT\_PREREQ} \mid \texttt{BLOCK\_CONFLICT} \mid \texttt{ANSWER\_TEXT} \mid \texttt{ASK\_TEACHER}$.
-- **Gap & conclusion vectors**: unit-norm $q_{\text{gap}}, q_{\text{mouth}} \in \mathbb{S}^{127}$ (`q_gap` triggers secondary Hop-2 prerequisite recall in `memory_engine.rs`).
-- **Sparse slot scores**: $a_j = [\langle \hat{q}_s, \hat{k}_j\rangle - 0.10]_+^2$ ($\tau_{\text{ptr}} = 0.10$).
+- **Gap & conclusion queries**: unit-norm $q_{\text{gap}}, q_{\text{mouth}} \in \mathbb{S}^{127}$ (`q_gap` triggers secondary Hop-2 prerequisite recall in `memory_engine.rs`).
+- **Sparse slot scores**: $a_j = [\langle \hat{q}_s, \hat{k}_j\rangle - 0.10]_+^2$.
 - **Visual/target pointer**: $q_{\text{vis}} = \operatorname{norm}\!\bigl(\sum_{j \in \mathcal{V}} [\langle \hat{q}_p, \hat{k}_{p,j}\rangle - 0.10]_+^2 v_j + 0.10\, q_{\text{gap}}\bigr)$.
-- **Explicit nested $q$-expression**: walking layers $\ell=1\dots L$, the strongest active routed indices with $\bar{w}_{0j}^{(\sigma)} > 0.08$ reconstruct a symbolic trace of the form `M_L[lbl](... ⊖ M_R[lbl])`.
+- **Explicit nested expression (`nested_q_expr`, L583–L606)**: walking layers $\ell=1\dots L$, the strongest routed slots with $\bar{w}_{0j}^{(\sigma)} > 0.08$ reconstruct a human-readable trace: `M_L[规则B]((M_L[前提A](q_goal) ⊖ M_R[历史]))`. With only $r=8$ reusable base operators nested across $4$ layers, the single `8×8` room spans $8^4 = 4{,}096$ distinct composed paths without splitting into separate domain rooms.
 
-**Step 4: Deep-supervised flywheel objective with leave-one-out invariance** (`train_hcom1_text_flywheel_a100.py`, L557–L602). Using layer weights $\lambda_\ell \in \{0.15, 0.25, 0.45, 1.0\}$ and per-slot teacher soft targets $s_j^{\text{soft}}$:
+**Step 4 — Deep-supervised flywheel objective with LOO invariance** (`train_hcom1_text_flywheel_a100.py`, L557–L602). Using layer weights $\lambda_\ell \in \{0.15, 0.25, 0.45, 1.0\}$ and teacher soft scores $s_j^{\text{soft}}$:
 
 $$\mathcal{L}_{\text{HCOM1}} = \sum_{\ell=1}^{4} \lambda_\ell \Bigl(\mathcal{L}_{\text{CE}} + 1.8\,\mathcal{L}_{\text{slot}^+} + 2.4\,\mathcal{L}_{\text{slot}^-} + 0.8\,\mathcal{L}_{\text{soft}} + 1.2\,\mathcal{L}_{\text{mouth}} + 1.5\,\mathcal{L}_{\text{gap}}\Bigr) + 0.5\,\|h - h_{\setminus d}\|_2^2 + 0.12\,\|\ell_{\text{dec}} - \ell_{\text{dec},\setminus d}\|_2^2,$$
 
-where:
-- $\mathcal{L}_{\text{slot}^+}$ pushes positive slots toward $\ge 0.75$ via $\operatorname{ReLU}^2$;
-- $\mathcal{L}_{\text{slot}^-}$ silences irrelevant slots below $0.03$ via $\operatorname{ReLU}^2$;
-- $\mathcal{L}_{\text{soft}} = \operatorname{MSE}(a_j, s_j^{\text{soft}})$ distills teacher soft-ranking;
-- $\mathcal{L}_{\text{mouth}}$ and $\mathcal{L}_{\text{gap}}$ apply $[0.86 - \cos(\cdot)]_+^2$ margin hinges;
-- the final **leave-one-out (LOO) invariance term** drops one random irrelevant slot $d$ ($\text{sel}_d = 0$) and enforces $\Delta \approx 0$ on both $h_{\text{goal}}$ and decision logits.
+enforcing positive slot margin $\ge 0.75$, irrelevant slot silencing $\le 0.03$, soft-rank MSE, $[0.86 - \cos(\cdot)]_+^2$ hinges on $q_{\text{mouth}}$ / $q_{\text{gap}}$, and **leave-one-out invariance** ($\Delta \approx 0$ when dropping a random irrelevant slot $d$).
 
 ---
 
-### 2.7 Online Memory Engine & Four-Party V-Conflict Witness
+### 2.4 Designed Replacement for Large Matrices: Ephemeral Bilateral Clamping (`夹逼矩阵`)
 
-*Source*: [hermitcrab_rs/src/memory_engine.rs](hermitcrab_rs/src/memory_engine.rs)
+*Design principle* (see [docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md](docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md), [docs/HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md)):
 
-The persistent SQLite (WAL) engine decouples the read-only neural chassis from dynamic workspace knowledge (supporting content-hash deduplication, tombstone invalidation, and incremental `sync_file_symbols` + `compact_stale`). Its online 64D transform geometry (`OnlineTransformGeometry`, L747–L905) uses block-diagonal $8\times 8$ operator actions (`apply_mat8_to_vec64`) and local $\operatorname{ReLU}^2$ QK message passing ($a_{ij} = [\langle \hat{q}_i, \hat{k}_j\rangle - \tau_{\text{qk}}]_+^2$). Conflict splitting uses an explicit structural predicate, `detect_four_party_v_conflict` (L714–L743): two non-fanout transitions $(in_b, op_b, out_b)$ and $(in_d, op_d, out_d)$ witness a V-conflict iff:
+Instead of allocating permanent `16×16` or `64×64` parameter matrices (which inflate `HCOM1` weights by $\sim 14\times$ to $\sim 9\text{ MB}$ and increase overfitting risk on finite distillation sets), HermitCrab's intended full design pairs the **permanent `8×8` operator currency** with an **ephemeral bilateral clamping table** (`64×64` = `4,096` temporary floats):
 
-$$in_b = in_d \;\wedge\; out_b \neq out_d \;\wedge\; op_b \neq op_d \;\wedge\; (op_b \cap op_d \neq \emptyset) \;\wedge\; (op_b \setminus op_d \neq \emptyset) \;\wedge\; (op_d \setminus op_b \neq \emptyset).$$
+1. **Expand on demand**: On ambiguous or multi-hop queries, expand active relations into a temporary `Z_0 → Z_1 → Z_2` table gated by sparse $\operatorname{ReLU}^2$ and pure relative order (`before` / `between-fwd` / `between-bwd` / `after`), reading forward via $Z_2^\top q$ and backward via $Z_2 q$ (non-transposeable direction).
+2. **Crystallize back to `8×8`**: Project the resolved table down to one compact `8×8` operator ($P_8 Z_2 Q_8^\top$, `64` floats).
+3. **Drop immediately**: Free all temporary floats (`0` persistent memory overhead).
 
-This cleanly separates legitimate fan-out facts from true same-input, same-context, opposite-switch contradictions (`允许` vs `禁止`, etc.).
+**Live in `HCOM1 v2` (`hermitcrab_rs/src/hcom1_operator.rs` + `hermitcrab_rs/src/v2/clamped_relay.rs` + `scripts/hcom1_clamped_v2.py`)**: `HCOM1 v2` (`780.0 KB` FP16, `0.905 ms` CPU, `0-bit PASS`, `max_abs_err = 7.75e-7`) executes this exact mid-core ephemeral `64×64` bilateral clamping (`Z_0 → Z_spot → Z_1 → Z_2`, live sparsity `Z_2 = 76%–93%`), crystallizes `M_clamp = soft_cap(P_8 Z_2 Q_8^T)` plus non-transposeable `Z_2^T q / Z_2 q` readouts, and drops all `4,096` temporary floats (`clamp_live_floats == 0`).
+
+---
+
+### 2.5 Companion Organs, Shared Contracts & Online Memory Engine
+
+- **Shared Cross-Modal Contracts (`HCRL1`)** — [hermitcrab_rs/src/reasoning_layer.rs](hermitcrab_rs/src/reasoning_layer.rs): defines `ROLE_GOAL`, `ROLE_TEXT_RULE`, `ROLE_VISION_OBJ`, `ROLE_HISTORY_DONE`, and `T=3` non-residual sparse $\operatorname{ReLU}^2$ iterative thought hops ($\tau = 0.25$, $+1$-anchored denominator) for heterogeneous slot reasoning.
+- **Visual Grounding Organ (`HCV1 / HCW1 / HCW2`)** — [hermitcrab_rs/src/hippocampus_v2/vision_hippo.rs](hermitcrab_rs/src/hippocampus_v2/vision_hippo.rs): maps `256×256` RGB UI frames (`16×16` patches) onto $\mathbb{S}^{127}$ patch keys aligned with `HCE1`, plus 6-way action head and sub-patch `(dx, dy, bw, bh)` refinement. Grounding uses **zero-Softmax dot product** $\langle q_{\text{intent}}, k_{r,c}\rangle$ with honest abstention below `min_cos`.
+- **Contradiction Guard (`HNLI v1`)** — [hermitcrab_rs/src/hippocampus_v2/nli_cross.rs](hermitcrab_rs/src/hippocampus_v2/nli_cross.rs): read-only FP16 cross-encoder (`[p; SEP; h]`) outputting 3-way OvR logits `[neutral, entail, contradict]` with zero Softmax in the readout head.
+- **Incremental Memory & V-Conflict Witness** — [hermitcrab_rs/src/memory_engine.rs](hermitcrab_rs/src/memory_engine.rs): SQLite WAL engine with content-hash deduplication, tombstone invalidation, `sync_file_symbols`, `compact_stale`, and open-vocab CN-EN/code tokenization. Block-diagonal `8×8` online transform updates split contradictions using `detect_four_party_v_conflict` (L714–L743): two non-fanout transitions $(in_b, op_b, out_b)$ and $(in_d, op_d, out_d)$ witness a V-conflict iff:
+  $$in_b = in_d \;\wedge\; out_b \neq out_d \;\wedge\; op_b \neq op_d \;\wedge\; (op_b \cap op_d \neq \emptyset) \;\wedge\; (op_b \setminus op_d \neq \emptyset) \;\wedge\; (op_d \setminus op_b \neq \emptyset).$$
 
 ---
 
 ## 3. Empirical Results (Pure-CPU Rust Verified) / 实测基准（纯 CPU Rust 验收）
 
-All checkpoints below pass PyTorch↔Rust FP16 parity (`0-bit PASS`, max error $\le 6.3\times 10^{-7}$). Source of record: [docs/PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md).
+All checkpoints pass PyTorch↔Rust FP16 parity (`0-bit PASS`, max error $\le 6.3\times 10^{-7}$). Full ledger: [docs/PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md).
 
 ### 3.1 `HCE1` Clause Encoder Evolution (`v4` → `v7`, pure CPU Rust)
 
@@ -224,7 +162,7 @@ All checkpoints below pass PyTorch↔Rust FP16 parity (`0-bit PASS`, max error $
 | `UNSEEN_3DOM_BLIND` `pos > same-domain distractor` | `74.7%` | `78.7%` | `95.3%` (`d = -0.411` warped) | **`max>d 97.3% / min>d 82.0%`** (`d = -0.15`) |
 | Hard 100 (40 zero-lexical / 30 polarity / 30 swap) | `52.5%` / `-0.319` / `22/30` | `60.0%` / `-0.405` / `23/30` | `37.5%` / `-0.265` / `22/30` | **`60.0% (MRR 0.659)`** / **`-0.396 (22/30)`** / `21/30` |
 
-### 3.2 `HCOM1-Text` (`649.2 KB`, Single-Room `64D / 8×8`) Across Flywheel Rounds
+### 3.2 `HCOM1-Text` (`649.2 KB`, Single-Room `64D / 8×8`) Flywheel Progression
 
 Three strictly isolated blind suites: `UNSEEN_3DOM_BLIND` (300 episodes across 3 never-seen domains: medical contraindications, security/permissions, finance), `NEWPROJ_CODE_RAG` (200 episodes with disjoint `TEST_SYLLABLES` vs `TRAIN_SYLLABLES`), and `REAL_SESSIONS_BLIND` (426 held-out conversations split strictly 85%/15% at session granularity).
 
@@ -234,44 +172,36 @@ Three strictly isolated blind suites: `UNSEEN_3DOM_BLIND` (300 episodes across 3
 | **R3** | `v5` | 28 domains (`5,590`) + `v5` ear | `dec 57.0%` / `F1 62.5%` / `trap 97.9%` | `dec 98.0%` / `F1 97.8%` | `dec 82.4%` / `F1 75.1%` | `0.600 ms` / `4.77e-7` |
 | **R4** | `v6` | Flywheel 2 (`6,220`) + label fix | `dec 63.0%` / `F1 71.5%` / `trap 97.3%` | `dec 99.0%` / `F1 98.6%` | `dec 79.1%` / `F1 75.1%` | `0.638 ms` / `2.98e-7` |
 | **R5** | `v6` | `+636` 3-way minimal triplets + reg. | `dec 64.3%` / `F1 74.9%` | `dec 99.0%` / `F1 99.4%` | `dec 83.1%` / `F1 76.8%` | `0.613 ms` / `4.77e-7` |
-| **R5c (Zero-Leak)** | **`v7`** | **Internal 10% val selection (`triplet_id`-grouped) + rare-class balance** | **`dec 57.7%` / `F1 73.5%` / `trap 97.4%`** | **`dec 97.5%` / `F1 98.6%` / `trap 99.2%`** | **`dec 82.6%` / `F1 76.4%` / `trap 89.6%`** | **`0.583 ms` / `4.77e-7`** |
+| **R5c (Zero-Leak, v1)** | `v7` | Internal 10% val selection (`triplet_id`-grouped) + rare-class balance (`649.2 KB`) | `dec 57.7%` / `F1 73.5%` / `trap 97.4%` | `dec 97.5%` / `F1 98.6%` / `trap 99.2%` | `dec 82.6%` / `F1 76.4%` / `trap 89.6%` | `0.583 ms` / `4.77e-7` |
+| **R5c-Clamped (v2)** | **`v7`** | **Same zero-leak split + mid-core ephemeral `64×64` bilateral clamp → `8×8` crystallize → `drop` (`780.0 KB`)** | `dec 55.7%` / `F1 73.2%` / **`trap 98.2%`** | **`dec 99.0%` / `F1 99.4%` (`ep45 99.7%`) / `trap 99.6%` (`ep45 99.8%`)** | `dec 82.4%` (`ep45 82.6%`) / `F1 76.3%` / **`trap 89.9%`** | **`0.905 ms` / `7.75e-7`** |
 
-> *Total deployed footprint (`HCE1 v7` + `HCOM1 R5c`)*: **`6.85 MB`**, **`~2.43 ms`** pure-CPU forward pass, end-to-end recall **`P50 = 5.43–5.57 ms`**, distillation cost **¥0** (intranet `qwen4-35b-a3b`).
-
-### 3.3 HermitCrab V2 Algebraic Core (Profile A Summary)
-
-On the standalone pure-CPU algebraic foundation (documented in [HERMITCRAB_V2_ROADMAP_AND_ALGEBRAIC_FOUNDATION.md](docs/HERMITCRAB_V2_ROADMAP_AND_ALGEBRAIC_FOUNDATION.md) and [HERMITCRAB_V2_FORMAL_RUN_A_REPORT.md](docs/HERMITCRAB_V2_FORMAL_RUN_A_REPORT.md)):
-- `V2-ACC-1..11`: **11/11 PASS** in `1.23 s` pure CPU.
-- Non-commutative word-order swap (100% bag-of-words identical): **91.7%** (vs BoW ceiling 50%).
-- 3-hop zero-shot contrapositive violation: **0.0035**; De Morgan law cosine: **1.00000**; bidirectional `GL(8)` loop: **cos = 1.0000**.
+> *Deployed footprint (`HCE1 v7` + `HCOM1 R5c`)*: **`6.85 MB`**, **`~2.43 ms`** pure-CPU forward pass, end-to-end recall **`P50 = 5.43–5.57 ms`**, distillation cost **¥0** (intranet `qwen4-35b-a3b`).
 
 ---
 
-## 4. Limitations & Anti-Shortcut Audit / 已知边界与反作弊审计
+## 4. Limitations, Mathematical Tensions & Anti-Shortcut Audit / 已知边界、数学张力与审计
 
-Scientific rigor requires stating plainly what the current system does **not** solve and where evaluation overlap exists:
-
-1. **Paraphrase overlap caveat on legacy distillation sets.** Exact sentence overlap between frozen blind sets and training corpora is `0`, and `TRAIN_SYLLABLES` / `TEST_SYLLABLES` are strictly disjoint. However, repository anti-shortcut audit records (`BP.code.hermitcrab.antishortcut_audit`, alongside `scripts/audit_antishortcut_v3.py`) explicitly caution that the legacy `hippo1_distill_v3` corpus exhibits **topical paraphrase similarity** (bigram Jaccard $\approx 0.4\text{–}0.5$) with parts of `blueprint_fuzzy_50` and `hard_eval_100`. Those numbers should be interpreted alongside the strictly zero-overlap `UNSEEN_3DOM_BLIND` and `NEWPROJ_CODE_RAG` suites.
-2. **Checkpoint-selection leakage fix (`R5` $\to$ `R5c`).** Prior to `R5c`, model selection peaked on the blind suites (`R5: UNSEEN_3DOM 64.3%`). Switching to strictly internal 10% validation splits (grouped by `triplet_id` so counterfactual triplets never leak across splits) reduced `UNSEEN_3DOM` accuracy honestly from `64.3%` to `57.7%` while preserving `F1 73.5%` and `trapRej 97.4%`. **`R5c` is therefore the canonical zero-leak baseline.**
-3. **Single `8×8` room pigeonhole bound.** An $8\times 8$ projector room cleanly separates at most $\sim 6\text{–}8$ orthogonal basis concepts. Scaling requires dynamic multi-room splitting and $SO(3)/SO(8)$ bridging rather than inflating one monolithic matrix.
-4. **First-order variable binding & non-monotonic defaults.** Propositional projector algebra ($\Pi_Q\Pi_P = \Pi_P$) models strict universal inclusion, not full first-order binding ($\forall x, \exists y: R(x,y)$) or defeasible commonsense overrides ("birds fly, except penguins").
-5. **Local residual note in `OnlineTransformGeometry`.** While `HCOM1` eliminates additive residual connections, the low-level clause accumulator inside `memory_engine.rs:L876` currently retains `y_u[i] + 0.35 * msg[i]`, which is tracked separately from the V2 closed-loop specification.
+1. **Paraphrase overlap caveat on legacy distillation sets.** Exact sentence overlap between frozen blind sets and training corpora is `0`, and `TRAIN_SYLLABLES` / `TEST_SYLLABLES` are strictly disjoint. However, anti-shortcut audit records (`BP.code.hermitcrab.antishortcut_audit`, alongside [scripts/audit_antishortcut_v3.py](scripts/audit_antishortcut_v3.py)) caution that the legacy `hippo1_distill_v3` corpus exhibits **topical paraphrase similarity** (bigram Jaccard $\approx 0.4\text{–}0.5$) with parts of `blueprint_fuzzy_50` and `hard_eval_100`. Interpret those scores alongside the strictly zero-overlap `UNSEEN_3DOM_BLIND` and `NEWPROJ_CODE_RAG` suites.
+2. **Checkpoint-selection leakage fix (`R5` $\to$ `R5c`).** Switching selection from blind suites to an internal 10% validation split (grouped by `triplet_id`) reduced `UNSEEN_3DOM` accuracy honestly from `64.3%` to `57.7%` while keeping `F1 73.5%` and `trapRej 97.4%`. **`R5c` is the canonical zero-leak baseline.**
+3. **Ephemeral clamping relay now live in `HCOM1 v2`.** `HCOM1 v2` (`780.0 KB`) wires the mid-core `64×64` bilateral clamping relay (`Z_0 → Z_spot → Z_1 → Z_2 → P_8 Z_2 Q_8^T`, immediate `drop`), lifting disjoint-symbol `NEWPROJ_CODE_RAG` to `dec 99.0% / F1 99.4%` (`ep45 99.7%`) / `trapRej 99.6%` (`ep45 99.8%`) and `trapRej` across all three blind suites; the `v1` (`649.2 KB`) path remains supported for compatibility.
+4. **`RMSNorm` silence amplification & shift-complement approximation.** Applying standard `rms_norm64` directly after `gv = g * val` (`hcom1_operator.rs:L497`) can re-amplify near-zero residual noise on silent slots; a floor-anchored norm ($\sqrt{\text{mean}(gv^2) + c^2}$) would preserve silence more faithfully. Likewise, `I_8 - M_eff_L` is a soft-capped learned shift complement, not a strict orthogonal projector complement.
+5. **Local residual inside `OnlineTransformGeometry`.** `memory_engine.rs:L876` currently retains `y_u[i] + 0.35 * msg[i]` inside the low-level clause accumulator.
 
 ---
 
-## 5. Repository Structure & Verification Commands / 仓库结构与复验命令
+## 5. Repository Structure & Verification / 仓库结构与复验命令
 
 | Path | Role / 职责 |
 | --- | --- |
-| `hermitcrab_rs/src/hcom1_operator.rs` | Pure-CPU Rust `HCOM1` `64D / 8×8` operator-matrix reasoner (`HCM1` binary loader + trace readout) |
-| `hermitcrab_rs/src/hippocampus_v2/` | `HCE1` (`clause_hippo_256.rs`) and specialized hippocampus encoders |
-| `hermitcrab_rs/src/memory_engine.rs` | SQLite WAL incremental memory engine, open-vocab tokenizer, V-conflict witness, `sync_file_symbols` |
-| `hermitcrab_rs/src/math3d.rs` | Closed-form $3\times 6$ Moore–Penrose pseudoinverse & Rodrigues $SO(3)$ alignment |
-| `hermitcrab_rs/src/v2/` | Unified `64D ≅ 8×8` algebra, Cayley–Gram projectors, `InnerAlgebra8`, hierarchical folding |
-| `hermitcrab_rs/src/bin/` | Standalone binaries (`hermitcrab_memory_engine`, `v2_chat`, exam harnesses) |
-| `scripts/` | Distillation pipelines, `train_hippo1_v7_orth_a100.py`, `train_hcom1_text_flywheel_a100.py`, anti-shortcut audits |
-| `docs/` | Living specs, progress reports, and QuickAgent integration handoffs |
-| `checkpoints/` | Local FP16 `.hce1` / `.hcom1` / `.hcv2` weights and parity JSONs |
+| [hermitcrab_rs/src/lib.rs](hermitcrab_rs/src/lib.rs) | Crate root exposing the 5 core modules ("One Brain, Multiple Organs") |
+| [hermitcrab_rs/src/hcom1_operator.rs](hermitcrab_rs/src/hcom1_operator.rs) | `HCOM1` `64D / 8×8` operator-matrix reasoner (`HCM1` FP16 loader + `nested_q_expr` trace) |
+| [hermitcrab_rs/src/hippocampus_v2/](hermitcrab_rs/src/hippocampus_v2/mod.rs) | Frozen organs: `HCE1` (`clause_hippo_256.rs`), `HCV1/HCW2` (`vision_hippo.rs`), `HNLI` (`nli_cross.rs`) |
+| [hermitcrab_rs/src/reasoning_layer.rs](hermitcrab_rs/src/reasoning_layer.rs) | Shared cross-modal evidence slot & decision contracts (`HCRL1`) |
+| [hermitcrab_rs/src/memory_engine.rs](hermitcrab_rs/src/memory_engine.rs) | SQLite WAL incremental memory, open-vocab tokenizer, V-conflict witness, `sync_file_symbols` |
+| [hermitcrab_rs/src/v2/math64.rs](hermitcrab_rs/src/v2/math64.rs) | Unified `64D` $\cong$ `8×8` (`GL(8)`) algebraic primitives & analytical adjoints |
+| [hermitcrab_rs/src/bin/hermitcrab_memory_engine.rs](hermitcrab_rs/src/bin/hermitcrab_memory_engine.rs) | Standalone CLI / service entrypoint (`--verify-hce1`, `--verify-hcom1`, `--eval-bench`) |
+| `scripts/` | Distillation & training (`train_hippo1_v7_orth_a100.py`, `train_hcom1_text_flywheel_a100.py`, `train_hcom1_8x8_a100.py`, audits) |
+| `docs/` | Architecture whitepaper, closed-loop spec, distillation progress & integration handoffs |
 
 ### Pure-CPU Rust Verification (Windows PowerShell)
 
@@ -295,12 +225,11 @@ To rebuild from source: `cargo build --release --manifest-path hermitcrab_rs/Car
 
 ### Key Reading Order / 推荐阅读顺序
 
-1. [AGENTS.md](AGENTS.md) — Architectural iron laws and current training freeze rules.
-2. [docs/HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md) — Single source of truth for the closed-loop specification and audit ledger.
-3. [docs/PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md) — Full `HCE1 v4→v7` and `HCOM1 R1→R5c` benchmark tables and reproduction commands.
-4. [docs/HERMITCRAB_V2_ROADMAP_AND_ALGEBRAIC_FOUNDATION.md](docs/HERMITCRAB_V2_ROADMAP_AND_ALGEBRAIC_FOUNDATION.md) — Matrix algebra $\leftrightarrow$ reasoning properties and roadmap.
-5. [MATH_PRINCIPLES_HANDBOOK.md](MATH_PRINCIPLES_HANDBOOK.md) — Hand-calculable worked numerical examples of the 3D/subspace primitives.
-6. [docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md](docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md) — In-process QuickAgent mounting & online teacher closed-loop handoff.
+1. [AGENTS.md](AGENTS.md) — Architectural iron laws and current training freeze policy.
+2. [docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md](docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md) — Full architectural & mathematical whitepaper (including design evolution).
+3. [docs/HERMITCRAB_CLOSED_LOOP_SPEC.md](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md) — Living closed-loop specification and audit ledger.
+4. [docs/PURE_TEXT_DISTILLATION_PROGRESS.md](docs/PURE_TEXT_DISTILLATION_PROGRESS.md) — Full `HCE1 v4→v7` and `HCOM1 R1→R5c` benchmarks and reproduction commands.
+5. [docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md](docs/HANDOFF_20261226_QA_HERMITCRAB_QWEN4.md) — In-process QuickAgent mounting & online teacher closed-loop handoff.
 
 ---
 

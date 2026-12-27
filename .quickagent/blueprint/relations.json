@@ -818,27 +818,6 @@
       "target_port": ""
     },
     {
-      "id": "rel-6bad9056",
-      "invariant": null,
-      "label": "HCOM1 算子大脑的单一共享 64D（8×8）工作空间就是本分层中『长期留小』的标准货币一档",
-      "provenance": [
-        {
-          "note": "archivist update",
-          "seq": 796,
-          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
-          "turn": 6,
-          "updated_at": "2026-12-27T06:05:51.825011500+00:00"
-        }
-      ],
-      "relation": "relates_to",
-      "severity": "info",
-      "source": null,
-      "source_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
-      "source_port": "",
-      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
-      "target_port": ""
-    },
-    {
       "id": "rel-3d34807f",
       "invariant": null,
       "label": "8×8 投影矩阵秩上限为 8，正交概念集合受此限制，超出时靠 64×64 外层块并联或临时 (8K)×(8K) 草稿板扩容后再结晶回 8×8",
@@ -1007,27 +986,6 @@
       "target_port": ""
     },
     {
-      "id": "rel-2dff5f9c",
-      "invariant": null,
-      "label": "闭环中大脑由 HCOM1 算子大脑担任，整合 ROLE_TEXT_RULE 与 ROLE_VISION_OBJ 槽位并输出裁决与 nested_q_expr；其视觉槽联合蒸馏仍属待办提案",
-      "provenance": [
-        {
-          "note": "archivist update",
-          "seq": 4788,
-          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
-          "turn": 30,
-          "updated_at": "2026-12-27T06:08:16.338307500+00:00"
-        }
-      ],
-      "relation": "relates_to",
-      "severity": "info",
-      "source": null,
-      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
-      "source_port": "",
-      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
-      "target_port": ""
-    },
-    {
       "id": "rel-d0dd2e17",
       "invariant": null,
       "label": "该闭环的纯 CPU 演示入口是二进制的 --demo-eye-brain-mouth（run_demo_eye_brain_mouth）",
@@ -1046,6 +1004,237 @@
       "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
       "source_port": "",
       "target_entity": "js:code.hermitcrab.memory_engine.EnginePool",
+      "target_port": ""
+    },
+    {
+      "id": "rel-57549944",
+      "invariant": null,
+      "label": "清理后 README 与文档的数学剖析只应对应现存的现代核心文件，不得引用已删除的 3D 线文件（math3d.rs、v2/projector_logic.rs 等）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 6243,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 31,
+          "updated_at": "2026-12-27T06:15:15.265062+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.legacy_cleanup.Legacy3DCleanupBoundary",
+      "source_port": "",
+      "target_entity": "js:docs.hermitcrab.ReadmeMathPaper",
+      "target_port": ""
+    },
+    {
+      "id": "rel-4cefd329",
+      "invariant": null,
+      "label": "单房嵌套替代路线的提案以 HCOM1 的单一 8×8 共享工作空间与 num_layers 层嵌套算子为现有形态；HCOM1 不按领域分房，与该提案的分工边界一致，但提案本身未做对照实验验证",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 913,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 8,
+          "updated_at": "2026-12-27T06:17:03.647505500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.ReversibleConditionalKnowledgeCompression",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2dff5f9c",
+      "invariant": null,
+      "label": "闭环中大脑由 HCOM1 算子大脑担任，整合 ROLE_TEXT_RULE 与 ROLE_VISION_OBJ 槽位并输出裁决与 nested_q_expr；视觉槽的多模态联合训练脚本已落地为 scripts/train_hcom1_multimodal_a100.py（HCOM1-MM）",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4788,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 30,
+          "updated_at": "2026-12-27T06:08:16.338307500+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 8467,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 32,
+          "updated_at": "2026-12-27T07:06:01.089724800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-19045ade",
+      "invariant": null,
+      "label": "该脚本训练并导出的 HCOM1-MM 大脑就是眼→耳→脑→嘴闭环所需的视觉槽大脑：冻结眼耳只做编码，只训练大脑对 ROLE_VISION_OBJ + ROLE_TEXT_RULE 槽位做裁决",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8467,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 32,
+          "updated_at": "2026-12-27T07:06:01.089727700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_multimodal.Hcom1MultimodalTrainer",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.eye_brain_mouth.OneBrainMultipleOrgansLoop",
+      "target_port": ""
+    },
+    {
+      "id": "rel-abafef85",
+      "invariant": null,
+      "label": "load_frozen_hcw2 严格按 HCW2 导出契约逐段解析 .hcw2 二进制并装载进 HCW2VisionOrgan，导出端字段顺序或个数变化会直接打破加载",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8467,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 32,
+          "updated_at": "2026-12-27T07:06:01.089728600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_multimodal.Hcom1MultimodalTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.widget_vision_hcw2_trainer.Hcw2OcrTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f790676a",
+      "invariant": null,
+      "label": "多模态训练器复用文本飞轮的 TRAIN_SYLLABLES / TEST_SYLLABLES / build_commonsense_episodes / build_unseen_code_rag_episodes / eval_text_suite / wrap_real_eps，并沿用 10% 干净内部分割与盲测只终评一次、best_state 只按内部验证选优的协议",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8467,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 32,
+          "updated_at": "2026-12-27T07:06:01.089729400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.hcom1_multimodal.Hcom1MultimodalTrainer",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_flywheel.Hcom1TextFlywheelTrainer",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6bad9056",
+      "invariant": null,
+      "label": "HCOM1 算子大脑的单一共享 64D（8×8）工作空间是该分层中『长期留小』的标准货币；『临时用大』已由 HCOM1 v2 的层间临时 64×64 双向夹逼实装，演算表推理后释放到 0 活跃浮点，长期权重仍以 8×8 为主。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 796,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 6,
+          "updated_at": "2026-12-27T06:05:51.825011500+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 976,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 9,
+          "updated_at": "2026-12-27T06:18:38.312863+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9104,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 35,
+          "updated_at": "2026-12-27T07:58:45.405556600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0fa69d94",
+      "invariant": null,
+      "label": "README 的「长期 8×8 + 临时 64×64 双向夹逼矩阵」小节须遵循 V2MatrixTiers 的矩阵尺度分层口径，并如实标注该夹逼已作为 HCOM1 v2 接入主线、与纯 8×8 的 v1 并存。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1176,
+          "task_id": "task_814a097e5744fb54a94fc1910f8174c9",
+          "turn": 11,
+          "updated_at": "2026-12-27T06:24:34.634231100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9104,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 35,
+          "updated_at": "2026-12-27T07:58:45.405564+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:docs.hermitcrab.ReadmeMathPaper",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
+      "target_port": ""
+    },
+    {
+      "id": "rel-290c67e2",
+      "invariant": null,
+      "label": "旧 v2 大矩阵实现（outer_blocks / scratchpad / projector_logic）与 bert512、matrix81 已从仓库删除；v2/clamped_relay.rs（64×64 双向夹逼中继）属 64D 核心架构的临时演算台而非旧 3D 线，已恢复回工作区并接入 HCOM1 v2。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 6243,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 31,
+          "updated_at": "2026-12-27T06:15:15.265065100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 8617,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 34,
+          "updated_at": "2026-12-27T07:29:57.979850+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9104,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 35,
+          "updated_at": "2026-12-27T07:58:45.405566700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.legacy_cleanup.Legacy3DCleanupBoundary",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.v2_matrix_tiers.V2MatrixTiers",
       "target_port": ""
     }
   ]

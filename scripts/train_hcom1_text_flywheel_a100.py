@@ -423,6 +423,7 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=5)
     ap.add_argument("--val-ratio", type=float, default=0.10, help="Internal clean val ratio split from train (blind suites NEVER used for selection)")
     ap.add_argument("--rebalance-real-rare", action="store_true", help="Gently rebalance rare BLOCK_CONFLICT/ASK_TEACHER in real-session train split")
+    ap.add_argument("--use-clamped-relay", action="store_true", help="Enable HCOM1 v2 mid-core ephemeral 64x64 bilateral clamped relay -> 8x8 crystallization -> drop")
     ap.add_argument("--seed", type=int, default=20261229)
     args = ap.parse_args()
 
@@ -550,7 +551,12 @@ def main() -> None:
     )
 
     train_dl = DataLoader(TextHCOM1Dataset(all_train), batch_size=args.batch_size, shuffle=True, pin_memory=True)
-    model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
+    if args.use_clamped_relay:
+        from hcom1_clamped_v2 import HCOM1ClampedReasoner, export_hcom1_v2_clamped
+        model = HCOM1ClampedReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
+        print("[hcom1-text] ENABLED HCOM1 v2 Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
+    else:
+        model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
@@ -619,11 +625,15 @@ def main() -> None:
                 best_score = score
                 best_ep = ep
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            clamp_info = ""
+            if args.use_clamped_relay:
+                t1v, t2v = model.clamped_relay.clamped_taus()
+                clamp_info = f" | clamp(z1_sp={model.clamped_relay.last_z1_sparsity*100:.1f}%,z2_sp={model.clamped_relay.last_z2_sparsity*100:.1f}%,t={float(t1v):.4f}/{float(t2v):.4f})"
             print(
                 f"  ep {ep:02d}/{args.epochs} | loss={tr_loss/max(1,steps):.4f} "
                 f"| VAL_CS dec={vc['dec']*100:5.1f}% F1={vc['f1']*100:5.1f}% "
                 f"| VAL_REAL dec={vr['dec']*100:5.1f}% F1={vr['f1']*100:5.1f}% "
-                f"| VAL_CODE dec={vcd['dec']*100:5.1f}% F1={vcd['f1']*100:5.1f}% "
+                f"| VAL_CODE dec={vcd['dec']*100:5.1f}% F1={vcd['f1']*100:5.1f}%{clamp_info} "
                 f"{'*BEST*' if is_best else ''} | {time.time()-t_tr:.1f}s",
                 flush=True,
             )
@@ -672,14 +682,22 @@ def main() -> None:
         print(f"[flywheel] mined {len(hard_rows)} hard train mistakes -> {args.dump_hard_errors}", flush=True)
 
     # Export HCOM1 FP16 binary + Rust parity JSON (format matches hcom1_operator.rs bit-for-bit!)
-    parity_eps = []
-    for ep in cs_bl[:3] + code_bl[:3]:
-        parity_eps.append({
-            "decision": ep["decision"],
-            "goal_vec": ep["goal_vec"],
-            "slots": [(s[0], s[1], [0.0, 0.0, 0.0, 0.0]) for s in ep["slots"]],
-        })
-    export_hcom1_and_parity(model, {"UnseenDom": parity_eps[:3], "NewProj": parity_eps[3:]}, parity_eps[3:], Path(args.out_dir), out_name=args.out_name)
+    if args.use_clamped_relay:
+        sample_eps = []
+        for idx_p, ep in enumerate(cs_bl[:3]):
+            sample_eps.append((f"UnseenDom_{idx_p}", {"goal_vec": ep["goal_vec"], "slots": [(s[0], s[1], [0.0, 0.0, 0.0, 0.0], f"slot_{j}") for j, s in enumerate(ep["slots"])]}))
+        for idx_p, ep in enumerate(code_bl[:3]):
+            sample_eps.append((f"NewProj_{idx_p}", {"goal_vec": ep["goal_vec"], "slots": [(s[0], s[1], [0.0, 0.0, 0.0, 0.0], f"slot_{j}") for j, s in enumerate(ep["slots"])]}))
+        export_hcom1_v2_clamped(model, sample_eps, Path(args.out_dir), out_name=args.out_name)
+    else:
+        parity_eps = []
+        for ep in cs_bl[:3] + code_bl[:3]:
+            parity_eps.append({
+                "decision": ep["decision"],
+                "goal_vec": ep["goal_vec"],
+                "slots": [(s[0], s[1], [0.0, 0.0, 0.0, 0.0]) for s in ep["slots"]],
+            })
+        export_hcom1_and_parity(model, {"UnseenDom": parity_eps[:3], "NewProj": parity_eps[3:]}, parity_eps[3:], Path(args.out_dir), out_name=args.out_name)
 
 
 if __name__ == "__main__":

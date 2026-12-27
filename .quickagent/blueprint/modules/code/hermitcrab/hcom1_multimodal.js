@@ -1,0 +1,17 @@
+class Hcom1MultimodalTrainer {
+  static kind = "module";
+  static tags = ["python","training","hcom1","multimodal","vision","hcw2","hce1_v7","role_vision_obj","role_text_rule","anti_leak","a100","model_selection"];
+  static anchors = ["scripts/train_hcom1_multimodal_a100.py","scripts/train_hcom1_multimodal_a100.py::load_frozen_hcw2","scripts/train_hcom1_multimodal_a100.py::MultiModalHCOM1Dataset","scripts/train_hcom1_multimodal_a100.py::encode_desktop_screens_via_hcw2","scripts/train_hcom1_multimodal_a100.py::build_multimodal_vision_episodes","scripts/train_hcom1_multimodal_a100.py::eval_multimodal_vision_suite","scripts/train_hcom1_multimodal_a100.py::main"];
+  static rules = [
+    "scripts/train_hcom1_multimodal_a100.py 是 HCOM1-MM（R6）多模态联合训练脚本：冻结的 HCE1 v7 耳与 HCW2 v6 眼只做编码，只训练同一个 64D/8x8 单房 HCOM1OperatorReasoner 大脑，让 ROLE_TEXT_RULE 文本槽与 ROLE_VISION_OBJ 视觉槽进同一大脑并输出五类裁决与 q_visual_target / q_gap / nested_q_expr；best_state 只按内部验证集挑选，四套冻结盲测在训练结束后一次性评估并附末轮零选优基线。",
+    "load_frozen_hcw2 按 HCW2 导出契约逐段解析 .hcw2 二进制：magic + 12 个 u32 几何头（版本、宽高、seq_len、d_model、层数、头数、d_ff、out_dim、num_actions、num_states、词表长度）+ 长度前缀 UTF-8 词表 + conv1/conv2/conv3/conv_col（每层 8 个 u32 卷积头 oc/ic/kh/kw/sh/sw/ph/pw）+ 每层 norm1/wq/wk/wv/wo/norm2/ffn1/ffn2 + final_norm + ctc_head + pool_q + proj_widget + action_head + state_head，FP16 读入转 FP32 装载进 HCW2VisionOrgan 并 eval；写端字段顺序或个数改动会直接打破该解析。",
+    "encode_desktop_screens_via_hcw2 只走眼睛自身通路编码真实桌面控件切片：切片先 letterbox_crop 到 IN_W×IN_H 并 128 一批进 HCW2VisionOrgan，前向给出视觉向量与 CTC 贪心解码的 seen_text；去重后的 seen_text 再经冻结 HCE1 encode_key 编码，与视觉向量按 0.45/0.55 归一化融合成 ROLE_VISION_OBJ 向量，没有 seen_text 时退化为纯视觉向量，全程不引入外部 OCR/UIA 文本。crop 文件缺失或无 intents 的控件行跳过，控件数少于 4 的屏整屏丢弃。",
+    "视觉数据切分沿用 SoM 蒸馏产物的 preset/split：只在 split=='train' 的 preset 里随机划出 8 个 preset 当内部视觉验证，其余 preset 进 fit，split=='blind_unseen' 的屏只作冻结盲测；fit 屏每屏生成 24 条 episode，val/blind 屏每屏 16 条。",
+    "build_multimodal_vision_episodes 按 ei % 4 轮转四类 episode：ACT_DIRECT（每隔 8 条插入一条带 ROLE_HISTORY_DONE 前置已完成的版本）、ACT_PREREQ（规则要求先做 W_pre）、BLOCK_CONFLICT（安全规则禁止直接操作 risky 控件、改指 W_safe）、ASK_TEACHER（目标控件不在本屏，只有干扰项）；每屏随机抽 5–8 个控件，并掺入选中概率为 0 的视觉无关噪声规则槽。",
+    "训练损失按层权重 [0.15, 0.25, 0.45, 1.0] 逐层累加：决策交叉熵（label smoothing）、slot 正间隔 0.75 与负间隔 0.03 的 ReLU² 项（权重 1.8 / 2.4）、soft 分数回归（0.8）、mouth 目标对齐（间隔 0.86）、gap 目标对齐（1.4×，间隔 0.86）与视觉目标对齐（1.8×，间隔 0.88）；另加干扰槽 dropout 的一致性项（隐藏态与决策各一），输入向量先加 --vec-noise 高斯噪声再重新归一化。",
+    "best_state 的 score = 视觉验证（dec + f1 + vis_ground_top1）+ cs/real/code 三套文本验证的 dec+f1；训练结束先跑末轮零选优盲测基线，再 load_state_dict(best_state) 跑四套盲测，导出 FP16 .hcom1、含 VisionMM 与 CodeRAG 两组 parity 用例的 parity JSON 以及 train_report.json。",
+    "eval_multimodal_vision_suite 除决策准确率、槽位 F1（预测阈值 0.15、真值阈值 0.5）外，还用大脑 q_vis 指针与各 ROLE_VISION_OBJ 槽位向量点积取最大者，命中槽位 s_sel>0.5 记为 vis_ground_top1。",
+    "脚本复用既有实现：D64 / HCOM1OperatorReasoner / export_hcom1_and_parity 来自 train_hcom1_8x8_a100，build_real_session_episodes 来自 train_hcom1_realworld_v2_a100，TRAIN_SYLLABLES / TEST_SYLLABLES / build_commonsense_episodes / build_unseen_code_rag_episodes / eval_text_suite / wrap_real_eps 来自 train_hcom1_text_flywheel_a100，DECISIONS / ROLE_* 来自 train_reasoning_layer_v3_a100，img_to_tensor / letterbox_crop 来自 train_vision_hcw1_v4_a100，HCW2_MAGIC / HCW2VisionOrgan / IN_W / IN_H / ctc_greedy_decode 来自 train_vision_hcw2_ocr_a100，FrozenHCE1Encoder 来自 train_vision_hippo_a100；改动这些共享实现会同步影响本脚本。"
+  ];
+  static summary = "HCOM1-MM（R6）多模态联合训练脚本：冻结的 HCE1 v7 耳与 HCW2 v6 眼只做编码，用真实桌面控件切片与文本规则一起训练同一个 64D/8x8 HCOM1 大脑，best_state 只按内部验证集挑选、四套冻结盲测终评一次，导出 FP16 .hcom1 与 parity JSON。";
+}
