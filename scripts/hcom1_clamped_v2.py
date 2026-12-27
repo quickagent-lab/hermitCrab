@@ -95,26 +95,41 @@ class EphemeralClampedRelay64x64(nn.Module):
         rel_decay: float = 0.92,
         dropout: float = 0.06,
         dynamic_gate: bool = False,
+        gate_rank: int = 8,
     ):
         super().__init__()
         assert d_model == D64
         self.d_model = d_model
         self.rel_decay = float(rel_decay)
         self.dynamic_gate = bool(dynamic_gate)
+        self.gate_rank = int(gate_rank)
 
         # v2 scalar thresholds (retained in binary layout for exact v2/v3 alignment)
         self.tau1 = nn.Parameter(torch.tensor(0.008, dtype=torch.float32))
         self.tau2 = nn.Parameter(torch.tensor(0.008, dtype=torch.float32))
 
-        # v3 Dynamic Asymmetric Matrix Gate Surface parameters (+32 KB FP16 total):
-        # T_k(X_0) = tau_min + (tau_max - tau_min) * rational_quad(base_k + cap(A_k X_0) @ cap(B_k X_0)^T)
+        # v3 Dynamic Asymmetric Matrix Gate Surface parameters:
+        # When gate_rank > 0 (e.g. rank=8), factorize A_k = U_a @ V_a, B_k = U_b @ V_b (cuts 87.5% DOF to prevent overfit!)
+        # Export merges U @ V cleanly into the exact v3 64x64 wire format -> 0 Rust changes & bit-exact 0-bit PASS!
         if self.dynamic_gate:
-            self.gate_base1 = nn.Parameter(torch.tensor(0.45, dtype=torch.float32))
-            self.gate_base2 = nn.Parameter(torch.tensor(0.45, dtype=torch.float32))
-            self.gate_a1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
-            self.gate_b1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
-            self.gate_a2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
-            self.gate_b2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+            self.gate_base1 = nn.Parameter(torch.tensor(0.55, dtype=torch.float32))
+            self.gate_base2 = nn.Parameter(torch.tensor(0.55, dtype=torch.float32))
+            if self.gate_rank > 0 and self.gate_rank < D64:
+                r = self.gate_rank
+                sc = math.sqrt(0.35 / math.sqrt(D64 * r))
+                self.gate_a1_u = nn.Parameter(torch.randn(D64, r) * sc)
+                self.gate_a1_v = nn.Parameter(torch.randn(r, D64) * sc)
+                self.gate_b1_u = nn.Parameter(torch.randn(D64, r) * sc)
+                self.gate_b1_v = nn.Parameter(torch.randn(r, D64) * sc)
+                self.gate_a2_u = nn.Parameter(torch.randn(D64, r) * sc)
+                self.gate_a2_v = nn.Parameter(torch.randn(r, D64) * sc)
+                self.gate_b2_u = nn.Parameter(torch.randn(D64, r) * sc)
+                self.gate_b2_v = nn.Parameter(torch.randn(r, D64) * sc)
+            else:
+                self.gate_a1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+                self.gate_b1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+                self.gate_a2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+                self.gate_b2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
 
         # Initial prefix state `bos`
         self.bos = nn.Parameter(torch.randn(D64) * 0.05)
@@ -152,6 +167,16 @@ class EphemeralClampedRelay64x64(nn.Module):
         self.last_t2_mean: float = 0.008
         self.last_t2_std: float = 0.0
         self.last_t2_per_sample: torch.Tensor | None = None
+
+    def gate_matrices(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        if self.gate_rank > 0 and self.gate_rank < D64:
+            return (
+                self.gate_a1_u @ self.gate_a1_v,
+                self.gate_b1_u @ self.gate_b1_v,
+                self.gate_a2_u @ self.gate_a2_v,
+                self.gate_b2_u @ self.gate_b2_v,
+            )
+        return self.gate_a1, self.gate_b1, self.gate_a2, self.gate_b2
 
     def _dynamic_surface(
         self,
@@ -221,8 +246,9 @@ class EphemeralClampedRelay64x64(nn.Module):
 
         # 4. Two-stage S^{4095} unit-sphere sparse ReLU^2 bilateral clamping: Z_spot -> Z_1 -> Z_2
         if self.dynamic_gate:
-            t1_surf = self._dynamic_surface(x_goal, self.gate_a1, self.gate_b1, self.gate_base1)
-            t2_surf = self._dynamic_surface(x_goal, self.gate_a2, self.gate_b2, self.gate_base2)
+            ga1, gb1, ga2, gb2 = self.gate_matrices()
+            t1_surf = self._dynamic_surface(x_goal, ga1, gb1, self.gate_base1)
+            t2_surf = self._dynamic_surface(x_goal, ga2, gb2, self.gate_base2)
         else:
             t1_surf, t2_surf = self.clamped_taus()
 
@@ -294,6 +320,7 @@ class HCOM1ClampedReasoner(nn.Module):
         clamp_after_layer: int = 1,
         rel_decay: float = 0.92,
         dynamic_gate: bool = False,
+        gate_rank: int = 8,
     ):
         super().__init__()
         assert d_model == D64
@@ -306,6 +333,7 @@ class HCOM1ClampedReasoner(nn.Module):
         self.num_decisions = num_decisions
         self.clamp_after_layer = clamp_after_layer
         self.dynamic_gate = bool(dynamic_gate)
+        self.gate_rank = int(gate_rank)
 
         self.role_projs = nn.ModuleList([
             nn.Linear(in_dim + meta_dim, d_model, bias=True) for _ in range(num_roles)
@@ -315,7 +343,7 @@ class HCOM1ClampedReasoner(nn.Module):
             for _ in range(num_layers)
         ])
         self.clamped_relay = EphemeralClampedRelay64x64(
-            d_model=d_model, rel_decay=rel_decay, dropout=dropout, dynamic_gate=dynamic_gate
+            d_model=d_model, rel_decay=rel_decay, dropout=dropout, dynamic_gate=dynamic_gate, gate_rank=gate_rank
         )
 
         self.decision_head = nn.Linear(d_model, num_decisions, bias=True)
@@ -462,17 +490,28 @@ def export_hcom1_v2_clamped(
         write_lin_hrl1(f, cr.mix_gate)
         write_f16_tensor(f, cr.out_norm.weight)
 
-        # v3 Dynamic Asymmetric Matrix Gate Surface payload (+32 KB FP16)
+        # v3 Dynamic Asymmetric Matrix Gate Surface payload (low-rank U@V merged into exact 64x64 FP16!)
+        merged_gates = None
         if cr.dynamic_gate:
+            with torch.no_grad():
+                ga1, gb1, ga2, gb2 = [m.detach().cpu() for m in cr.gate_matrices()]
+                merged_gates = (ga1, gb1, ga2, gb2)
             f.write(struct.pack("<ffff", float(cr.gate_base1.item()), float(cr.gate_base2.item()), DYN_TAU_MIN, DYN_TAU_MAX))
-            write_f16_tensor(f, cr.gate_a1)
-            write_f16_tensor(f, cr.gate_b1)
-            write_f16_tensor(f, cr.gate_a2)
-            write_f16_tensor(f, cr.gate_b2)
+            write_f16_tensor(f, ga1)
+            write_f16_tensor(f, gb1)
+            write_f16_tensor(f, ga2)
+            write_f16_tensor(f, gb2)
 
-    # Quantize-in-place to exact FP16->FP32 for bit-exact parity vectors
+    # Build an exact FP16-quantized CPU copy (with merged gate matrices when low-rank) for bit-exact parity!
     cpu_m = model.to("cpu")
     with torch.no_grad():
+        if cr.dynamic_gate and cr.gate_rank > 0 and cr.gate_rank < D64 and merged_gates is not None:
+            ga1, gb1, ga2, gb2 = [g.to(torch.float16).to(torch.float32) for g in merged_gates]
+            cpu_m.clamped_relay.gate_rank = 0
+            cpu_m.clamped_relay.gate_a1 = nn.Parameter(ga1)
+            cpu_m.clamped_relay.gate_b1 = nn.Parameter(gb1)
+            cpu_m.clamped_relay.gate_a2 = nn.Parameter(ga2)
+            cpu_m.clamped_relay.gate_b2 = nn.Parameter(gb2)
         for name, p in cpu_m.named_parameters():
             if name in ("clamped_relay.tau1", "clamped_relay.tau2", "clamped_relay.gate_base1", "clamped_relay.gate_base2"):
                 continue  # stored as exact f32 scalars

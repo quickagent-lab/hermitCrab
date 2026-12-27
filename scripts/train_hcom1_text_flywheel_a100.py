@@ -424,6 +424,8 @@ def main() -> None:
     ap.add_argument("--val-ratio", type=float, default=0.10, help="Internal clean val ratio split from train (blind suites NEVER used for selection)")
     ap.add_argument("--rebalance-real-rare", action="store_true", help="Gently rebalance rare BLOCK_CONFLICT/ASK_TEACHER in real-session train split")
     ap.add_argument("--use-clamped-relay", action="store_true", help="Enable HCOM1 v2 mid-core ephemeral 64x64 bilateral clamped relay -> 8x8 crystallization -> drop")
+    ap.add_argument("--dynamic-gate", action="store_true", help="Enable HCOM1 v3 dynamic asymmetric matrix gate surface T_k(X_0)")
+    ap.add_argument("--gate-rank", type=int, default=8, help="Low-rank factorization for dynamic gate matrices A_k, B_k (default 8; 0=full 64x64)")
     ap.add_argument("--seed", type=int, default=20261229)
     args = ap.parse_args()
 
@@ -551,10 +553,15 @@ def main() -> None:
     )
 
     train_dl = DataLoader(TextHCOM1Dataset(all_train), batch_size=args.batch_size, shuffle=True, pin_memory=True)
-    if args.use_clamped_relay:
+    if args.use_clamped_relay or args.dynamic_gate:
+        args.use_clamped_relay = True
         from hcom1_clamped_v2 import HCOM1ClampedReasoner, export_hcom1_v2_clamped
-        model = HCOM1ClampedReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
-        print("[hcom1-text] ENABLED HCOM1 v2 Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
+        model = HCOM1ClampedReasoner(
+            in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4,
+            dropout=args.dropout, dynamic_gate=args.dynamic_gate, gate_rank=args.gate_rank
+        ).to(device)
+        tag = f"HCOM1 v3 LowRank(r={args.gate_rank}) Dynamic Matrix Gate Surface T_k(X_0)" if args.dynamic_gate else "HCOM1 v2 Scalar-Tau"
+        print(f"[hcom1-text] ENABLED {tag} + Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
     else:
         model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -627,8 +634,8 @@ def main() -> None:
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             clamp_info = ""
             if args.use_clamped_relay:
-                t1v, t2v = model.clamped_relay.clamped_taus()
-                clamp_info = f" | clamp(z1_sp={model.clamped_relay.last_z1_sparsity*100:.1f}%,z2_sp={model.clamped_relay.last_z2_sparsity*100:.1f}%,t={float(t1v):.4f}/{float(t2v):.4f})"
+                cr = model.clamped_relay
+                clamp_info = f" | clamp(z1={cr.last_z1_sparsity*100:.1f}%,z2={cr.last_z2_sparsity*100:.1f}%,t2={cr.last_t2_mean:.4f}±{cr.last_t2_std:.4f})" 
             print(
                 f"  ep {ep:02d}/{args.epochs} | loss={tr_loss/max(1,steps):.4f} "
                 f"| VAL_CS dec={vc['dec']*100:5.1f}% F1={vc['f1']*100:5.1f}% "
