@@ -92,7 +92,13 @@ def load_frozen_hcw2(path: Path, device: torch.device) -> tuple[HCW2VisionOrgan,
         bl = ru32()
         id_to_char.append(data[off : off + bl].decode("utf-8", errors="ignore"))
         off += bl
-    m = HCW2VisionOrgan(ctc_vocab_size=vsz, d_model=dm, num_layers=nl, num_heads=nh, d_ff=dff, out_dim=od).eval()
+    if _w == 256 and _h == 64:
+        from train_vision_hcw2_v7_eagle_a100 import HCW2EagleOrgan
+        m = HCW2EagleOrgan(ctc_vocab_size=vsz, d_model=dm, num_layers=nl, num_heads=nh, d_ff=dff, out_dim=od).eval()
+    else:
+        m = HCW2VisionOrgan(ctc_vocab_size=vsz, d_model=dm, num_layers=nl, num_heads=nh, d_ff=dff, out_dim=od).eval()
+    m.in_w_loaded = _w
+    m.in_h_loaded = _h
     with torch.no_grad():
         rconv(m.conv1)
         rconv(m.conv2)
@@ -189,7 +195,7 @@ def encode_desktop_screens_via_hcw2(
         if not cp.is_file() or not r.get("intents"):
             continue
         valid_rows.append(r)
-        pils.append(letterbox_crop(Image.open(cp), IN_W, IN_H))
+        pils.append(letterbox_crop(Image.open(cp), getattr(eye, 'in_w_loaded', IN_W), getattr(eye, 'in_h_loaded', IN_H)))
 
     vis_vecs = []
     seen_texts = []
@@ -459,6 +465,7 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=0.03)
     ap.add_argument("--label-smoothing", type=float, default=0.04)
     ap.add_argument("--no-clamped-relay", action="store_true", help="Disable HCOM1 v2 ephemeral 64x64 bilateral clamped relay")
+    ap.add_argument("--dynamic-gate", action="store_true", help="Enable HCOM1 v3 dynamic asymmetric matrix gate surfaces T_k(X_0) (+32 KB)")
     ap.add_argument("--seed", type=int, default=20261227)
     args = ap.parse_args()
 
@@ -599,8 +606,12 @@ def main():
     use_clamped = not args.no_clamped_relay
     if use_clamped:
         from hcom1_clamped_v2 import HCOM1ClampedReasoner, export_hcom1_v2_clamped
-        model = HCOM1ClampedReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
-        print("[hcom1-mm] ENABLED HCOM1 v2 Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
+        model = HCOM1ClampedReasoner(
+            in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4,
+            dropout=args.dropout, dynamic_gate=args.dynamic_gate
+        ).to(device)
+        tag = "HCOM1 v3 Dynamic Matrix Gate Surface T_k(X_0)" if args.dynamic_gate else "HCOM1 v2 Scalar-Tau"
+        print(f"[hcom1-mm] ENABLED {tag} + Ephemeral 64x64 Bilateral Clamped Relay -> 8x8 Crystallization -> Drop!", flush=True)
     else:
         model = HCOM1OperatorReasoner(in_dim=128, meta_dim=4, d_model=D64, num_layers=4, num_heads=4, dropout=args.dropout).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -680,7 +691,8 @@ def main():
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             c_info = ""
             if use_clamped:
-                c_info = f" | clamp(z1={model.clamped_relay.last_z1_sparsity*100:.1f}%,z2={model.clamped_relay.last_z2_sparsity*100:.1f}%)"
+                cr = model.clamped_relay
+                c_info = f" | clamp(z1={cr.last_z1_sparsity*100:.1f}%,z2={cr.last_z2_sparsity*100:.1f}%,t2={cr.last_t2_mean:.4f}±{cr.last_t2_std:.4f})" 
             print(
                 f"  ep {ep:02d}/{args.epochs} | loss={tr_loss/max(1,steps):.4f} "
                 f"| VAL_VIS dec={vv['dec']*100:5.1f}% F1={vv['f1']*100:5.1f}% ptr1={vv['vis_ground_top1']*100:5.1f}% "
@@ -708,6 +720,21 @@ def main():
     print(f"  NEWPROJ_CODE_RAG (200)  : dec={np2['dec']*100:5.1f}% (last {np2_last['dec']*100:5.1f}%) | slot_F1={np2['f1']*100:5.1f}% | trap_rej={np2['trap_rej']*100:5.1f}%")
     print(f"  REAL_SESSIONS_BLIND(426): dec={rb['dec']*100:5.1f}% (last {rb_last['dec']*100:5.1f}%) | slot_F1={rb['f1']*100:5.1f}% | trap_rej={rb['trap_rej']*100:5.1f}%")
     print(f"  UNSEEN_3DOM_BLIND (300) : dec={u3['dec']*100:5.1f}% (last {u3_last['dec']*100:5.1f}%) | slot_F1={u3['f1']*100:5.1f}% | trap_rej={u3['trap_rej']*100:5.1f}%")
+    if use_clamped and args.dynamic_gate:
+        # Measure per-decision dynamic gate threshold T_2(X_0) distribution across blind suites!
+        gate_by_dec = defaultdict(list)
+        model.eval()
+        with torch.no_grad():
+            for suite in (vis_bl, cs_bl, rl_bl, code_bl):
+                dl_g = DataLoader(MultiModalHCOM1Dataset(suite), batch_size=64, shuffle=False)
+                for g_v, s_v, s_m, s_r, s_msk, _, _, _, dec_t, _, _, _, _, _ in dl_g:
+                    model(g_v.to(device), s_v.to(device), s_m.to(device), s_r.to(device), s_msk.to(device))
+                    t2s = model.clamped_relay.last_t2_per_sample
+                    if t2s is not None:
+                        for di, tv in zip(dec_t.tolist(), t2s.tolist()):
+                            gate_by_dec[DECISIONS[di]].append(tv)
+        summary_g = {k: f"{sum(v)/len(v):.5f} (n={len(v)})" for k, v in sorted(gate_by_dec.items()) if v}
+        print(f"  [DYNAMIC GATE T2(X0) BY DECISION] {summary_g}", flush=True)
 
     # Export HCOM1 FP16 binary + parity JSON (includes both vision & text parity cases!)
     if use_clamped:

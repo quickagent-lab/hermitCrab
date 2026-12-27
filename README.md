@@ -1,7 +1,10 @@
 # HermitCrab / 寄居蟹
 
-> **先用点积捞出初级关系簇，再用极小算子大脑深挖组合出新关系簇——纯 CPU、零 Python、约 `7 MB`、`~2.8 ms`。**
-> **Extract initial relation clusters with dot-product similarity, then dig deeper and recompose new relation clusters with a tiny operator brain — pure CPU, zero Python, ~`7 MB`, ~`2.8 ms`.**
+> **利用已有数学的特性，来表达我们推理出来的关系。**
+> **Use the intrinsic properties of mathematics to express the relations we infer.**
+>
+> 先用点积捞出初级关系簇，再用极小算子大脑深挖组合出新关系簇——纯 CPU、零 Python、约 `7 MB`、`~2.8 ms`。
+> Extract initial relation clusters with dot-product similarity, then dig deeper and recompose new relation clusters with a tiny operator brain — pure CPU, zero Python, ~`7 MB`, ~`2.8 ms`.
 
 [![Core](https://img.shields.io/badge/Core-Pure%20CPU%20Rust-000000.svg)](#仓库导览与复验--repository--verification)
 [![Brain](https://img.shields.io/badge/HCOM1%20v2-780.0%20KB%20%7C%200.905%20ms-0a7ea4.svg)](#纯-cpu-实测成绩--empirical-results)
@@ -121,7 +124,25 @@ flowchart LR
 
 ---
 
-## 四、诚实边界与反作弊说明
+## 四、演进脉络：一步步踩坑走出来的架构
+## Evolution Timeline: Built by Hitting Real Bottlenecks
+
+它不是看几篇论文一步到位画出来的，而是从第一性原理出发，每撞上一堵真墙就做一次减法和升级：
+
+> **`3D` 碎房** → **`64D / 8×8` 非交换算子** → **发明临时 `64×64` 夹逼表** → **拆出点积感知器官** → **严守 `R5c` 零泄露接入实战** → **大扫除 + 夹逼回归 + 统一多模态 `HCOM1 v2`**
+
+| 阶段 / Phase | 时间 | 当时做了什么 / What Was Built | 为什么拐弯 / Real Bottleneck |
+| :--- | :---: | :--- | :--- |
+| **1. `3D` 原子与「感」中枢** | 早期 | `3×6→3×15` 动态扩房、`SO(3)` 桥、14 原点「感」中枢、贝塞尔动杆（见 [架构白皮书](docs/HERMITCRAB_ARCHITECTURE_AND_MATH.md)） | 房间太碎（上万个 `3D` 小房），跨房架桥代价爆炸 |
+| **2. `64D / 8×8` 双面代数** | `12-16~19` | 升级为 `64D ≅ 8×8` 非交换算子，冻结 V2 核心；写下闭环总纲（[闭环规格](docs/HERMITCRAB_CLOSED_LOOP_SPEC.md)） | 单张 `8×8` 装不下长句与多跳交叉关系 |
+| **3. 临时夹逼表破局** | `12-20~21` | 提出并融合 `ClampedRelay4096`：**临时 `64×64` 夹逼 → 压回 `8×8` → 当场销毁** | 需要稳住开放词表与真实语料的感知/表达器官 |
+| **4. 「一脑多官」分化** | `12-22~25` | 试水 `512D` 海马体与写手线、去硬编码、接 `HNLI`；实证冻结小编码器瓶颈 | 不能靠大词表死记硬背，感知与推理必须彻底拆分 |
+| **5. 零泄露纯文本落地** | `12-26~27` | `HCE1 v7` + `HCOM1 R5c` 接入 QuickAgent（[蒸馏账本](docs/PURE_TEXT_DISTILLATION_PROGRESS.md)） | 纯 `8×8` 推理漏掉了早期的临时夹逼设计，且旧代码包袱重 |
+| **6. 瘦身 + 夹逼回归 + 多模态** | `12-27` | 清理旧 3D 与写手线，接回夹逼（`e8c2062`），产出统一多模态 **`HCOM1 v2`（`780 KB`，`7b05709`）** | 持续打磨开放域常识泛化与显式逆否一致性训练 |
+
+---
+
+## 五、诚实边界与反作弊说明
 ## Honest Limitations & Anti-Shortcut Notes
 
 1. **老语料近义改写提示**：零原句重合、代码测试词根严格互斥；但反作弊审计（[scripts/audit_antishortcut_v3.py](scripts/audit_antishortcut_v3.py)）提示早期 `hippo1_distill_v3` 与部分 `blueprint_fuzzy_50`、`hard_eval_100` 题目存在同主题近义问法（bigram Jaccard ≈ `0.4–0.5`）。判断真实泛化请以零重叠的 `UNSEEN_3DOM` 和 `NEWPROJ_CODE` 为准。
@@ -135,7 +156,7 @@ flowchart LR
 
 ---
 
-## 五、仓库导览与复验
+## 六、仓库导览与复验
 ## Repository & Verification
 
 | 路径 / Path | 职责 / Role |

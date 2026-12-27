@@ -2978,12 +2978,13 @@ fn run_verify_hcom1_parity(hcom1_path: &Path, parity_json_path: &Path) -> Result
         }
         max_err = max_err.max(cerr);
         println!(
-            "  [hcom1 parity #{idx}] dec={:14} (py {:14}) | slots={:2} | clamp(z1={:.1}%,z2={:.1}%,live={}) | max_err={cerr:.3e}",
+            "  [hcom1 parity #{idx}] dec={:14} (py {:14}) | slots={:2} | clamp(z1={:.1}%,z2={:.1}%,t2={:.4},live={}) | max_err={cerr:.3e}",
             out.decision,
             exp_dec,
             slots.len(),
             out.clamp_z1_sparsity * 100.0,
             out.clamp_z2_sparsity * 100.0,
+            out.clamp_t2_mean,
             out.clamp_live_floats
         );
         if out.decision != exp_dec {

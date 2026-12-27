@@ -62,9 +62,13 @@ from train_reasoning_layer_v3_a100 import (
 )
 
 HCOM1_VERSION_CLAMPED = 2
+HCOM1_VERSION_DYN_CLAMP = 3
 CLAMP_EPS_F = 1e-4
 CLAMP_TAU_MIN = 0.002
 CLAMP_TAU_MAX = 0.030
+DYN_TAU_MIN = 0.001
+DYN_TAU_MAX = 0.045
+DYN_GATE_CAP = 2.0
 CLAMP_ADMIT_OFFSET = 0.10
 
 
@@ -82,17 +86,35 @@ def soft_cap_vec64(v: torch.Tensor, r_max: float = OP_SOFT_CAP) -> torch.Tensor:
 
 
 class EphemeralClampedRelay64x64(nn.Module):
-    """True Ephemeral `64x64` Bilateral Clamped Relay with 2-Beam Gram-Schmidt Spotlight & `8x8` Crystallizer."""
+    """True Ephemeral `64x64` Bilateral Clamped Relay with 2-Beam Gram-Schmidt Spotlight,
+    optional Dynamic Asymmetric Matrix Gate Surfaces `T_k(X_0)` (v3), and `8x8` Crystallizer."""
 
-    def __init__(self, d_model: int = D64, rel_decay: float = 0.92, dropout: float = 0.06):
+    def __init__(
+        self,
+        d_model: int = D64,
+        rel_decay: float = 0.92,
+        dropout: float = 0.06,
+        dynamic_gate: bool = False,
+    ):
         super().__init__()
         assert d_model == D64
         self.d_model = d_model
         self.rel_decay = float(rel_decay)
+        self.dynamic_gate = bool(dynamic_gate)
 
-        # Learnable thresholds (clamped to [0.002, 0.030] during forward & export, exact match to clamped_relay.rs)
+        # v2 scalar thresholds (retained in binary layout for exact v2/v3 alignment)
         self.tau1 = nn.Parameter(torch.tensor(0.008, dtype=torch.float32))
         self.tau2 = nn.Parameter(torch.tensor(0.008, dtype=torch.float32))
+
+        # v3 Dynamic Asymmetric Matrix Gate Surface parameters (+32 KB FP16 total):
+        # T_k(X_0) = tau_min + (tau_max - tau_min) * rational_quad(base_k + cap(A_k X_0) @ cap(B_k X_0)^T)
+        if self.dynamic_gate:
+            self.gate_base1 = nn.Parameter(torch.tensor(0.45, dtype=torch.float32))
+            self.gate_base2 = nn.Parameter(torch.tensor(0.45, dtype=torch.float32))
+            self.gate_a1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+            self.gate_b1 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+            self.gate_a2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
+            self.gate_b2 = nn.Parameter(torch.randn(D64, D64) * (0.35 / math.sqrt(D64)))
 
         # Initial prefix state `bos`
         self.bos = nn.Parameter(torch.randn(D64) * 0.05)
@@ -126,6 +148,25 @@ class EphemeralClampedRelay64x64(nn.Module):
         # Last-pass diagnostics (read-only floats, never persisted as state)
         self.last_z1_sparsity: float = 0.0
         self.last_z2_sparsity: float = 0.0
+        self.last_t1_mean: float = 0.008
+        self.last_t2_mean: float = 0.008
+        self.last_t2_std: float = 0.0
+        self.last_t2_per_sample: torch.Tensor | None = None
+
+    def _dynamic_surface(
+        self,
+        x_goal: torch.Tensor,
+        a_mat: torch.Tensor,
+        b_mat: torch.Tensor,
+        base: torch.Tensor,
+    ) -> torch.Tensor:
+        # Strictly driven by clean Goal state X_0 -> preserves leave-one-out invariance Delta == 0!
+        av = soft_cap_vec64(x_goal @ a_mat.t(), r_max=DYN_GATE_CAP)       # [B, 64]
+        bv = soft_cap_vec64(x_goal @ b_mat.t(), r_max=DYN_GATE_CAP)       # [B, 64]
+        surf = base + torch.bmm(av.unsqueeze(2), bv.unsqueeze(1))         # [B, 64, 64] asymmetric!
+        g2 = 0.5 * F.relu(surf).square()
+        phi = g2 / (1.0 + g2)                                             # zero-exp rational quadratic in [0, 1)
+        return DYN_TAU_MIN + (DYN_TAU_MAX - DYN_TAU_MIN) * phi            # [B, 64, 64] in [0.001, 0.045]
 
     def clamped_taus(self) -> tuple[torch.Tensor, torch.Tensor]:
         t1 = self.tau1.clamp(CLAMP_TAU_MIN, CLAMP_TAU_MAX)
@@ -179,19 +220,34 @@ class EphemeralClampedRelay64x64(nn.Module):
         )  # [B, 64, 64]
 
         # 4. Two-stage S^{4095} unit-sphere sparse ReLU^2 bilateral clamping: Z_spot -> Z_1 -> Z_2
-        tau1, tau2 = self.clamped_taus()
+        if self.dynamic_gate:
+            t1_surf = self._dynamic_surface(x_goal, self.gate_a1, self.gate_b1, self.gate_base1)
+            t2_surf = self._dynamic_surface(x_goal, self.gate_a2, self.gate_b2, self.gate_base2)
+        else:
+            t1_surf, t2_surf = self.clamped_taus()
+
         z_spot_norm = smooth_unit_mat(z_spot)
-        z1 = F.relu(z_spot_norm - tau1).square()                # [B, 64, 64]
+        z1 = F.relu(z_spot_norm - t1_surf).square()             # [B, 64, 64]
 
         # U_raw = L2 @ Z_1 @ R2^T
         t_mat = torch.matmul(self.l2.unsqueeze(0), z1)          # [B, 64, 64]
         u_raw = torch.matmul(t_mat, self.r2.t().unsqueeze(0))   # [B, 64, 64]
         u_norm = smooth_unit_mat(u_raw)
-        z2 = F.relu(u_norm - tau2).square()                     # [B, 64, 64]
+        z2 = F.relu(u_norm - t2_surf).square()                  # [B, 64, 64]
 
         with torch.no_grad():
             self.last_z1_sparsity = float((z1 == 0).float().mean().item())
             self.last_z2_sparsity = float((z2 == 0).float().mean().item())
+            if self.dynamic_gate:
+                self.last_t1_mean = float(t1_surf.mean().item())
+                self.last_t2_mean = float(t2_surf.mean().item())
+                self.last_t2_std = float(t2_surf.std().item())
+                self.last_t2_per_sample = t2_surf.mean(dim=(-2, -1)).detach().cpu()
+            else:
+                self.last_t1_mean = float(t1_surf.item())
+                self.last_t2_mean = float(t2_surf.item())
+                self.last_t2_std = 0.0
+                self.last_t2_per_sample = None
 
         # 5. Tri-path crystallization back into 8x8 / 64D
         # (a) 8x8 Crystallized Operator: M_clamp = soft_cap_mat8(P8 @ Z_2 @ Q8^T)
@@ -237,6 +293,7 @@ class HCOM1ClampedReasoner(nn.Module):
         dropout: float = 0.06,
         clamp_after_layer: int = 1,
         rel_decay: float = 0.92,
+        dynamic_gate: bool = False,
     ):
         super().__init__()
         assert d_model == D64
@@ -248,6 +305,7 @@ class HCOM1ClampedReasoner(nn.Module):
         self.num_roles = num_roles
         self.num_decisions = num_decisions
         self.clamp_after_layer = clamp_after_layer
+        self.dynamic_gate = bool(dynamic_gate)
 
         self.role_projs = nn.ModuleList([
             nn.Linear(in_dim + meta_dim, d_model, bias=True) for _ in range(num_roles)
@@ -257,7 +315,7 @@ class HCOM1ClampedReasoner(nn.Module):
             for _ in range(num_layers)
         ])
         self.clamped_relay = EphemeralClampedRelay64x64(
-            d_model=d_model, rel_decay=rel_decay, dropout=dropout
+            d_model=d_model, rel_decay=rel_decay, dropout=dropout, dynamic_gate=dynamic_gate
         )
 
         self.decision_head = nn.Linear(d_model, num_decisions, bias=True)
@@ -351,9 +409,10 @@ def export_hcom1_v2_clamped(
     cr = model.clamped_relay
     tau1_val, tau2_val = [float(t.item()) for t in cr.clamped_taus()]
 
+    ver_num = HCOM1_VERSION_DYN_CLAMP if cr.dynamic_gate else HCOM1_VERSION_CLAMPED
     with bin_path.open("wb") as f:
         f.write(HCOM1_MAGIC)
-        write_u32(f, HCOM1_VERSION_CLAMPED)
+        write_u32(f, ver_num)
         for v in (
             model.in_dim,
             model.meta_dim,
@@ -403,11 +462,19 @@ def export_hcom1_v2_clamped(
         write_lin_hrl1(f, cr.mix_gate)
         write_f16_tensor(f, cr.out_norm.weight)
 
+        # v3 Dynamic Asymmetric Matrix Gate Surface payload (+32 KB FP16)
+        if cr.dynamic_gate:
+            f.write(struct.pack("<ffff", float(cr.gate_base1.item()), float(cr.gate_base2.item()), DYN_TAU_MIN, DYN_TAU_MAX))
+            write_f16_tensor(f, cr.gate_a1)
+            write_f16_tensor(f, cr.gate_b1)
+            write_f16_tensor(f, cr.gate_a2)
+            write_f16_tensor(f, cr.gate_b2)
+
     # Quantize-in-place to exact FP16->FP32 for bit-exact parity vectors
     cpu_m = model.to("cpu")
     with torch.no_grad():
         for name, p in cpu_m.named_parameters():
-            if name in ("clamped_relay.tau1", "clamped_relay.tau2"):
+            if name in ("clamped_relay.tau1", "clamped_relay.tau2", "clamped_relay.gate_base1", "clamped_relay.gate_base2"):
                 continue  # stored as exact f32 scalars
             p.copy_(p.detach().to(torch.float16).to(torch.float32))
 
@@ -442,5 +509,6 @@ def export_hcom1_v2_clamped(
         })
 
     par_path.write_text(json.dumps({"cases": cases}, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[EXPORT HCOM1-v2-CLAMPED] {bin_path} ({bin_path.stat().st_size / 1024:.1f} KB) | tau1={tau1_val:.4f} tau2={tau2_val:.4f}")
+    tag = "HCOM1-v3-DYN-CLAMP" if cr.dynamic_gate else "HCOM1-v2-CLAMPED"
+    print(f"[EXPORT {tag}] {bin_path} ({bin_path.stat().st_size / 1024:.1f} KB) | dyn={cr.dynamic_gate} | tau1={tau1_val:.4f} tau2={tau2_val:.4f}")
     return bin_path
