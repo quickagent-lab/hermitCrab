@@ -1,0 +1,34 @@
+{
+  "hashes": {
+    "scripts/hermitcrab_relations/r22_lab.py": "f548ba3fdffcdc1970fb860bca96a3250a272a80da3254818af0842e0ec399ab",
+    "scripts/hermitcrab_relations/r22_run.py": "f3b2f4f70ad6a5c361b0c608b5811f4f33d65da74cd661570710c27a0ea2e363",
+    "scripts/hermitcrab_relations/r22_audit.py": "83909a46ae14f6c013b34bbceba7967e88f1446ee635ae3434487021dd079df3",
+    "scripts/hermitcrab_relations/test_r22.py": "b1102c18e5b79e934e5258aca0dfead2abd0f7f1ebf0e8d4af89a63d2410d72c",
+    "scripts/r22_tap/Cargo.lock": "1109bfbf4985f302e3ec9c2045c1b4aa207ccdf60c3f8dacd9a13556af9bf2f3",
+    "scripts/r22_tap/Cargo.toml": "1217321d29483690e29077f34d7ce1d5434ff9736ed3d6b58058430840a0f833",
+    "scripts/r22_tap/build.rs": "ce3fee35ca1b7212c8dc80338d9a5ad3fc5cf7cd189ff474acb97c071fbc9ff5",
+    "scripts/r22_tap/src/main.rs": "654c7ed716268a5413312fba18f7ae56932da44e7815b3a08dd626abbaf7bd57",
+    "docs/hermitcrab-relations/r22/PROTOCOL.md": "2c6474e1053e7ed001044c714e5781c51d753f74b17969cdc1e309a2d8c4c578",
+    "checkpoints/hcom1_text_r5c_v3_dyngate/hcom1_text_r5c_v3_dyngate.hcom1": "5d1137a0a3e4ed6a6ad1d6ec2fbd7e904b585e364ece326a7e5100c22baca293",
+    "docs/hermitcrab-relations/r20/weights.npz": "0b4bc1533f0b8291346784fc0b20c017ad5ff7c1f813de0204ce17599d81ce28"
+  },
+  "seeds": {
+    "train": 22001,
+    "dev": 22003,
+    "blind": 22007
+  },
+  "sizes": {
+    "train": 6144,
+    "dev": 96,
+    "blind": 512
+  },
+  "weights": "b2945cfa67ca515f8333fb11847a8c32ba1103b55c26d19eae24b6ee0bd930f4",
+  "ranks": {
+    "A": 98,
+    "B": 100,
+    "C": 57,
+    "D": 45
+  },
+  "python": "3.14.4",
+  "numpy": "2.5.5"
+}

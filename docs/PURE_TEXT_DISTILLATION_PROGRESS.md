@@ -1,5 +1,7 @@
 # HermitCrab 纯文本智能 RAG + 64D/8×8 算子推理层蒸馏进度与交接文档
 
+> **R22 冻结关系读出**：[报告与复验](hermitcrab-relations/r22/README.md)。同题八选一：末层目标探针 48.44%，q_gap 探针 42.58%，原生匹配 12.79%。仅诊断，未改正式权重。构建 r22_tap 后运行 `python3 -B scripts/hermitcrab_relations/r22_audit.py docs/hermitcrab-relations/r22`。
+
 > **R21 分级诊断**：[结果与复验](hermitcrab-relations/r21/README.md)。冻结结构路线 L0 同物检索 17.97%，L1 反求 11.33%（去初态 12.11%），未证实单步收益。未改权重。构建 r20_probe、r21_ladder 后执行 `python3 -B scripts/hermitcrab_relations/r21_audit.py docs/hermitcrab-relations/r21`。
 
 > **R20 感知诊断**：[结果与复验](hermitcrab-relations/r20/README.md)。结构编码单项还原 80.92%，八选一缺口 Top-1 13.15%，未证实优于数字串；未部署。构建 r20_probe 后执行 `python3 -B scripts/hermitcrab_relations/r20_audit.py docs/hermitcrab-relations/r20`。
