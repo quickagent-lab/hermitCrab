@@ -1,5 +1,6 @@
 from data import D, parent, load, save_weights, pack
 from model import torch, nn, F
+from workspace import resume
 import hashlib, json, time
 import numpy as np
 
@@ -11,12 +12,28 @@ def read_cache(key,mode='normal'):
     return torch.load(D/'cache'/(key+'-'+mode+'.pt'),weights_only=True,map_location='cpu',mmap=True)
 
 
-def credit_array(trace):
+def reject_hud_flashes(sig, life):
+    # Transition j compares frames j and j+1. A -> B -> A in consecutive
+    # life events is a redraw, not two deaths. Drop the coincident HUD noise
+    # on both edges, without delaying or moving credit for persistent changes.
+    if len(life) != len(sig) + 1:
+        raise ValueError('Expected one more observation than action')
+    pairs = np.flatnonzero((sig[:-1, 2] > 0) & (sig[1:, 2] > 0))
+    for j in pairs:
+        if np.array_equal(life[j], life[j+2]) and not np.array_equal(life[j], life[j+1]):
+            sig[j:j+2] = 0
+
+
+def credit_array(trace, folder=None):
     # Reject transient HUD redraws, including game boot, independently of location or stage.
     t=trace.numpy() if isinstance(trace,torch.Tensor) else trace
     visible=t[:,86].astype(bool)
     valid=np.convolve(visible.astype(int),np.ones(9,dtype=int),'full')[:len(t)]==9
     sig=t[:,83:86]*valid[:,None]
+    if resume and folder is not None and sig[:,2].any():
+        # Offline only. The Rust HUD rectangle x=22:38, y=214:228 at half scale.
+        frames=np.memmap(folder/'frames.u16',dtype='<u2',mode='r').reshape(-1,3,120,128)
+        reject_hud_flashes(sig, frames[:,:,107:114,11:19])
     event=sig[:,0]-.8*sig[:,1]-2*sig[:,2]
     total=np.zeros(len(t),dtype=np.float32)
     for j in np.flatnonzero(event):
@@ -29,8 +46,8 @@ def credit_array(trace):
     return torch.from_numpy(total.clip(-1,1)),sig
 
 
-def returns(trace):
-    return credit_array(trace)[0]
+def returns(trace,folder):
+    return credit_array(trace,folder)[0]
 
 
 class Forecast(nn.Module):
@@ -50,7 +67,7 @@ def stream(name,mode):
     q=torch.zeros_like(h)
     for j in range(1,len(q)):
         q[j]=h[j-1] if j==1 else .7*q[j-1]+.3*h[j-1]
-    return x,(100*y).sqrt(),t,a,past,q,returns(t),pack(a),h
+    return x,(100*y).sqrt(),t,a,past,q,returns(t,D/'sample'/name),pack(a),h
 
 
 def loss_action(out,a,r,t):

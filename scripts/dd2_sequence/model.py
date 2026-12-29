@@ -249,6 +249,8 @@ class HermitCrabVisualBrainV5(nn.Module):
 
         return dict(
             sv=sv,
+            act_goal=x0_act,
+            slots=s_vecs,
             x_think=x_think,
             z_vis_sem=z_vis_sem,
             z_think_sem=z_think_sem,

@@ -1,0 +1,8 @@
+{
+  "episodes": 6,
+  "changed_frames": 6954,
+  "direction_only": true,
+  "future_labels_used": false,
+  "causal_assertions": true,
+  "unexpected": false
+}

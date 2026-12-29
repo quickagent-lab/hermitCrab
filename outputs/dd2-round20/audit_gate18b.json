@@ -1,0 +1,150 @@
+{
+  "normal_bytes": 14963,
+  "gate_bytes": 14965,
+  "action_diff": 7799,
+  "first_diff": [
+    [
+      4963,
+      64,
+      0,
+      64
+    ],
+    [
+      4964,
+      64,
+      0,
+      64
+    ],
+    [
+      4965,
+      64,
+      0,
+      64
+    ],
+    [
+      4966,
+      64,
+      0,
+      64
+    ],
+    [
+      4967,
+      64,
+      0,
+      64
+    ],
+    [
+      4968,
+      64,
+      0,
+      64
+    ],
+    [
+      4969,
+      64,
+      0,
+      64
+    ],
+    [
+      4970,
+      64,
+      0,
+      64
+    ],
+    [
+      4971,
+      128,
+      64,
+      192
+    ],
+    [
+      4972,
+      128,
+      64,
+      192
+    ],
+    [
+      4973,
+      128,
+      64,
+      192
+    ],
+    [
+      4974,
+      128,
+      64,
+      192
+    ],
+    [
+      4975,
+      128,
+      64,
+      192
+    ],
+    [
+      4976,
+      128,
+      64,
+      192
+    ],
+    [
+      4977,
+      128,
+      64,
+      192
+    ],
+    [
+      4978,
+      128,
+      64,
+      192
+    ],
+    [
+      4979,
+      128,
+      64,
+      192
+    ],
+    [
+      4980,
+      128,
+      64,
+      192
+    ],
+    [
+      4981,
+      128,
+      64,
+      192
+    ],
+    [
+      4982,
+      128,
+      64,
+      192
+    ]
+  ],
+  "gate_count": 1,
+  "gate_log_gates": 1,
+  "rollback_log": 1,
+  "log_tail": [
+    "result step=908 score=0 hurt=0 death=0 quiet=426",
+    "result step=909 score=0 hurt=0 death=0 quiet=427",
+    "result step=910 score=0 hurt=0 death=0 quiet=428",
+    "result step=911 score=0 hurt=0 death=0 quiet=429",
+    "result step=912 score=0 hurt=0 death=0 quiet=430",
+    "result step=913 score=0 hurt=0 death=0 quiet=431",
+    "result step=914 score=0 hurt=0 death=0 quiet=432",
+    "result step=915 score=0 hurt=0 death=0 quiet=433"
+  ],
+  "normal_metrics": [
+    15,
+    3,
+    0
+  ],
+  "gate_metrics": [
+    14,
+    4,
+    0
+  ]
+}

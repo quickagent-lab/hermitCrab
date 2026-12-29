@@ -1,0 +1,11 @@
+{
+  "frames": 15088,
+  "changed_frames": 2573,
+  "direction_only": true,
+  "ref_pixel_diff": 0,
+  "controlled_nonzero_pixels": 42997,
+  "fired": 284,
+  "tail_frames": 1707,
+  "controlled_pixel_diff": 26711,
+  "unexpected": false
+}

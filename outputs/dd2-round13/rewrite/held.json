@@ -1,0 +1,74 @@
+{
+  "split": "held",
+  "weights": "4b136563a7b98c146547e952dcb301ee659bac9b85b644d35420830d69d",
+  "rows": [
+    {
+      "name": "held_24",
+      "conflicts": 39093,
+      "t": 22,
+      "col": 17,
+      "added": 320,
+      "full_nodes": 12482,
+      "local_nodes": 320,
+      "max_error": 0.0,
+      "ratio": 0.025636917160711425
+    },
+    {
+      "name": "held_25",
+      "conflicts": 27219,
+      "t": 24,
+      "col": 0,
+      "added": 141,
+      "full_nodes": 11281,
+      "local_nodes": 141,
+      "max_error": 0.0,
+      "ratio": 0.012498891942203706
+    },
+    {
+      "name": "held_26",
+      "conflicts": 28781,
+      "t": 771,
+      "col": 20,
+      "added": 225,
+      "full_nodes": 12277,
+      "local_nodes": 225,
+      "max_error": 1.7881393432617188e-07,
+      "ratio": 0.018326952838641362
+    },
+    {
+      "name": "held_27",
+      "conflicts": 21252,
+      "t": 449,
+      "col": 4,
+      "added": 45,
+      "full_nodes": 8185,
+      "local_nodes": 45,
+      "max_error": 0.0,
+      "ratio": 0.005497861942577886
+    },
+    {
+      "name": "held_28",
+      "conflicts": 50406,
+      "t": 17,
+      "col": 0,
+      "added": 244,
+      "full_nodes": 15064,
+      "local_nodes": 244,
+      "max_error": 0.0,
+      "ratio": 0.0161975570897504
+    },
+    {
+      "name": "held_29",
+      "conflicts": 59073,
+      "t": 5,
+      "col": 4,
+      "added": 210,
+      "full_nodes": 13984,
+      "local_nodes": 210,
+      "max_error": 0.0,
+      "ratio": 0.015017162471395881
+    }
+  ],
+  "max_error": 1.7881393432617188e-07,
+  "mean_ratio": 0.015529223907546776
+}

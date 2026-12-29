@@ -1,3 +1,5 @@
+mod sense;
+mod route;
 use std::collections::HashMap;
 use std::io::{self, Cursor, Write};
 use std::path::Path;
@@ -396,7 +398,7 @@ impl VisualBrain {
         mv_idx: usize,
         sk_idx: usize,
     ) -> VisualOut {
-        self.forward_chw_q(p0_chw, p1_chw, mv_idx, sk_idx, None)
+        self.forward_chw_q(p0_chw, p1_chw, mv_idx, sk_idx, None, None, None)
     }
 
     fn forward_chw_q(
@@ -406,6 +408,8 @@ impl VisualBrain {
         mv_idx: usize,
         sk_idx: usize,
         q_chain: Option<&[f32; D]>,
+        sense: Option<&sense::Sense>,
+        routes: Option<&mut route::Routes>,
     ) -> VisualOut {
         // Build 8-channel 120x128 input in HWC layout [120, 128, 8] for cache-friendly inner channel dots!
         let hw = 120 * 128;
@@ -535,7 +539,10 @@ impl VisualBrain {
         for j in 0..D {
             x0_act[j] = (1.0 - g_mix) * x0[j] + g_mix * x_think[j];
         }
-        let x_act = hcom_v3_forward(&self.act_layer, &x0_act, &s_vecs);
+        if let Some(slot) = sense {
+            slot.condition(&x_think, &mut x0_act);
+        }
+        let mut x_act = hcom_v3_forward(&self.act_layer, &x0_act, &s_vecs);
 
         let vl_raw = linear_vec(&self.head_vloss, &x_think)[0];
         let vloss = vl_raw / (1.0 + vl_raw.abs());
@@ -567,6 +574,15 @@ impl VisualBrain {
             sk7.copy_from_slice(&linear_vec(h, &x_act));
         }
 
+        if let Some(memory) = routes {
+            if memory.recall(&z_vis_sem, &mut x0_act, argmax(&mv9), argmax(&sk7)) {
+                x_act = hcom_v3_forward(&self.act_layer, &x0_act, &s_vecs);
+                mv9.copy_from_slice(&linear_vec(self.head_mv9.as_ref().unwrap(), &x_act));
+                sk7.copy_from_slice(&linear_vec(self.head_sk7.as_ref().unwrap(), &x_act));
+                rec_mv.copy_from_slice(&linear_vec(&self.head_rec_mv, &x_act));
+                rec_act.copy_from_slice(&linear_vec(&self.head_rec_act, &x_act));
+            }
+        }
         VisualOut {
             x_act,
             x_think,
@@ -1140,6 +1156,11 @@ fn run_verify_parity(hvis_p: &Path, par_p: &Path) -> Result<()> {
 
 fn new_deck(rom_bytes: &[u8]) -> Result<ControlDeck> {
     let mut cfg = Config::default();
+    // Control only the cold-boot condition for paired experiments. No game
+    // memory is inspected, and the collection/legacy defaults are unchanged.
+    if std::env::var_os("DD2_PAIRED_BOOT").is_some() {
+        cfg.ram_state = tetanes_core::prelude::RamState::AllZeros;
+    }
     cfg.filter = VideoFilter::Pixellate;
     let mut deck = ControlDeck::with_config(cfg);
     deck.load_rom("dd2.nes", &mut Cursor::new(rom_bytes))?;
@@ -1147,16 +1168,12 @@ fn new_deck(rom_bytes: &[u8]) -> Result<ControlDeck> {
     Ok(deck)
 }
 
-fn apply_mask(deck: &mut ControlDeck, mask: u8) {
-    if let Ok(path) = std::env::var("DD2_MASKS") {
-        std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(path)
-            .unwrap()
-            .write_all(&[mask])
-            .unwrap();
-    }
+fn apply_mask(deck: &mut ControlDeck, mask: u8, buttons: &mut Vec<u8>) {
+    buttons.push(mask);
+    set_buttons(deck, mask);
+}
+
+fn set_buttons(deck: &mut ControlDeck, mask: u8) {
     let m = mask as u16;
     let p1 = deck.joypad_mut(Player::One);
     p1.set_button(JoypadBtn::A, (m & 1) != 0);
@@ -1238,7 +1255,7 @@ fn hud_p1_visible(rgba: &[u8]) -> bool {
     }
     bright >= 120
 }
-fn exec_visual_action_97(deck: &mut ControlDeck, mv9: usize, sk7: usize) -> Result<usize> {
+fn action_masks(mv9: usize, sk7: usize) -> Vec<u8> {
     let mv = MV9_MASKS[mv9.min(8)];
     let mut seq: Vec<u8> = Vec::with_capacity(56);
     match sk7 {
@@ -1331,12 +1348,55 @@ fn exec_visual_action_97(deck: &mut ControlDeck, mv9: usize, sk7: usize) -> Resu
             }
         }
     }
-    for &m in &seq {
-        apply_mask(deck, m);
-        let _ = deck.clock_frame()?;
-    }
-    Ok(seq.len())
+    seq
 }
+
+// Independent copies only: all arms end at identical frame offsets. Never write
+// their buttons to the real episode, advance its RNG or feed them to the policy.
+fn intervention(deck: &ControlDeck, mv: usize, sk: usize,
+                mut rgb: Option<&mut io::BufWriter<std::fs::File>>, dense: bool) -> Result<Vec<u8>> {
+    let mut fork = deck.clone();
+    let buttons = action_masks(mv, sk);
+    let mut out = vec![mv as u8, sk as u8];
+    for tick in 1..=128 {
+        set_buttons(&mut fork, buttons.get(tick - 1).copied().unwrap_or(0));
+        let _ = fork.clock_frame()?;
+        if matches!(tick, 16 | 56 | 128) {
+            out.extend(thumbnail(fork.frame_buffer()));
+        }
+        let capture = if dense { matches!(tick, 4 | 8 | 12 | 16 | 24 | 32) }
+                      else { matches!(tick, 16 | 56 | 128) };
+        if capture {
+            if let Some(file) = rgb.as_deref_mut() {
+                let pixels = downsample_rgba_256x240_to_chw_128x120(fork.frame_buffer());
+                let bytes: Vec<_> = pixels.iter().map(|p| (p * 255.).round() as u8).collect();
+                file.write_all(&bytes)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn collect_forks(deck: &ControlDeck, step: usize, m: usize, s: usize,
+                 rng: &mut u64, file: &mut impl Write,
+                 rgb: &mut Option<io::BufWriter<std::fs::File>>, dense: bool) -> Result<()> {
+    let actual = m * 7 + s;
+    let first = if actual == 0 { 1 + draw(rng) as usize % 62 } else { actual };
+    let mut other = 1 + draw(rng) as usize % 61;
+    if other >= first {
+        other += 1;
+    }
+    file.write_all(&(step as u32).to_le_bytes())?;
+    for id in [0, first, other] {
+        let row = intervention(deck, id / 7, id % 7, rgb.as_mut(), dense)?;
+        if step == 32 && id == 0 && row != intervention(deck, 0, 0, None, dense)? {
+            bail!("non-deterministic branch replay");
+        }
+        file.write_all(&row)?;
+    }
+    Ok(())
+}
+
 
 fn draw(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -1368,11 +1428,20 @@ fn main() -> Result<()> {
     if a.len() == 4 && a[1] == "verify" {
         return run_verify_parity(Path::new(&a[2]), Path::new(&a[3]));
     }
-    if a.len() != 9 {
-        bail!("usage: play ROM MODEL DIR DELAY SEED FRAME_LIMIT MODE TIMING_SEED");
+    if !(a.len() == 9 || a.len() == 10) || matches!(a[7].as_str(), "sense" | "zero_sense" | "route") != (a.len() == 10) {
+        bail!("usage: play ROM MODEL DIR DELAY SEED FRAME_LIMIT MODE TIMING_SEED [SENSE|ROUTES]");
     }
+    let mut routes = if a[7] == "route" { Some(route::Routes::load(Path::new(&a[9]))?) } else { None };
+    let mut sense = if routes.is_none() {
+        a.get(9).map(|p| sense::Sense::load(Path::new(p))).transpose()?
+    } else {
+        None
+    };
     let mut deck = new_deck(&std::fs::read(&a[1])?)?;
     let brain = VisualBrain::load(Path::new(&a[2]))?;
+    if routes.is_some() && (brain.head_mv9.is_none() || brain.head_sk7.is_none()) {
+        bail!("route memory requires both frozen action heads");
+    }
     let dir = Path::new(&a[3]);
     let jitter: usize = a[4].parse()?;
     let mut seed: u64 = a[5].parse()?;
@@ -1386,13 +1455,23 @@ fn main() -> Result<()> {
     let mut trace = io::BufWriter::new(std::fs::File::create(dir.join("trace.f32"))?);
     let mut pixels = io::BufWriter::new(std::fs::File::create(dir.join("gray.u8"))?);
     // Same 1,171 boot frames as the filtered capture: only the two Start presses.
+    let mut buttons = Vec::new();
+    let mut fork_rng = seed ^ 0xc4ce_b9fe_1a85_ec53;
+    let mut rgb = if matches!(a[7].as_str(), "fork6" | "fork7") {
+        Some(io::BufWriter::new(std::fs::File::create(dir.join("fork_rgb.u8"))?))
+    } else { None };
+    let mut forks = if matches!(a[7].as_str(), "fork" | "fork6" | "fork7") {
+        Some(io::BufWriter::new(std::fs::File::create(dir.join("forks.bin"))?))
+    } else {
+        None
+    };
     for frame in 0..1172 + jitter {
         let m = if (793..801).contains(&frame) || (944..955).contains(&frame) {
             8
         } else {
             0
         };
-        apply_mask(&mut deck, m);
+        apply_mask(&mut deck, m, &mut buttons);
         let _ = deck.clock_frame()?;
     }
     let snap = |deck: &mut ControlDeck, name: &str| -> Result<()> {
@@ -1414,6 +1493,16 @@ fn main() -> Result<()> {
     let mut vis = hud_p1_visible(deck.frame_buffer());
     let mut hud = capture_hud_pixels(deck.frame_buffer());
     let mut hold = 0usize;
+    let mut conflict_streak = 0usize;
+    let mut quiet_steps = 0usize;
+    let mut gate_steps = 0usize;
+    let mut rollback_m: Option<usize> = None;
+    let mut no_progress_streak = 0usize;
+    let mut previous_scene: Option<usize> = None;
+    let mut previous_act = [0f32; D];
+    let mut last_visual_delta = 0f32;
+    let mut last_act_delta = 0f32;
+    let mut last_scene_stable = false;
     pixels.write_all(&thumbnail(deck.frame_buffer()))?;
     let mut frames = io::BufWriter::new(std::fs::File::create(dir.join("frames.u16"))?);
     let mut states = io::BufWriter::new(std::fs::File::create(dir.join("think.f32"))?);
@@ -1425,9 +1514,29 @@ fn main() -> Result<()> {
     };
     record(&mut frames, &prev)?;
     let mode = a.get(7).map(|s| s.as_str()).unwrap_or("normal");
+    let mut gate_log = if mode == "gate18" || mode == "gate21" {
+        let name = if mode == "gate18" { "gate18_events.log" } else { "gate21_events.log" };
+        Some(io::BufWriter::new(std::fs::File::create(dir.join(name))?))
+    } else { None };
+    let mut route_log = if routes.is_some() {
+        Some(io::BufWriter::new(std::fs::File::create(dir.join("route.f32"))?))
+    } else { None };
+    let mut senses = if sense.is_some() {
+        Some(io::BufWriter::new(std::fs::File::create(dir.join("sense.f32"))?))
+    } else {
+        None
+    };
     let mut history: Vec<[f32; 64]> = Vec::new();
     while frame < limit {
         let cur = downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer());
+        if let (Some(slot), Some(log)) = (&mut sense, &mut senses) {
+            if mode == "sense" {
+                slot.observe(thumbnail(deck.frame_buffer()));
+            }
+            for v in slot.memory {
+                log.write_all(&v.to_le_bytes())?;
+            }
+        }
         let o = brain.forward_chw_q(
             if mode == "nodiff" { &cur } else { &prev },
             &cur,
@@ -1440,7 +1549,14 @@ fn main() -> Result<()> {
             } else {
                 Some(&chain)
             },
+            sense.as_ref(),
+            routes.as_mut(),
         );
+        if let (Some(mem), Some(log)) = (&routes, &mut route_log) {
+            for v in mem.key.iter().chain(&mem.original).chain(&mem.event) {
+                log.write_all(&v.to_le_bytes())?;
+            }
+        }
         for v in o.x_think {
             states.write_all(&v.to_le_bytes())?;
         }
@@ -1452,7 +1568,35 @@ fn main() -> Result<()> {
             };
         }
         history.push(chain);
+        let residual = o.x_think.iter().zip(chain.iter())
+            .map(|(x, y)| (x - y).abs()).sum::<f32>() / 64.;
+        if mode == "gate21" {
+            conflict_streak = if residual > 0.08 { 3 } else { conflict_streak.saturating_sub(1) };
+        } else if mode == "gate17" || mode == "gate18" {
+            conflict_streak = if residual > 0.08 { conflict_streak + 1 } else { 0 };
+        }
+        if mode == "gate21" {
+            let scene_now = argmax(&o.scene);
+            let visual_delta = cur.iter().zip(prev.iter()).map(|(a, b)| (a - b).abs()).sum::<f32>() / cur.len() as f32;
+            let act_delta = o.x_act.iter().zip(previous_act.iter()).map(|(a, b)| (a - b).abs()).sum::<f32>() / D as f32;
+            last_visual_delta = visual_delta;
+            last_act_delta = act_delta;
+            last_scene_stable = previous_scene == Some(scene_now);
+            let no_progress = last_scene_stable && visual_delta < 0.02 && act_delta < 0.15;
+            no_progress_streak = if no_progress { no_progress_streak + 1 } else { 0 };
+            previous_scene = Some(scene_now);
+            previous_act = o.x_act;
+        }
         let (mut m, mut s) = (argmax(&o.mv9), argmax(&o.sk7));
+        if mode == "gate18" || mode == "gate21" {
+            if let Some(back) = rollback_m.take() {
+                let from = m;
+                m = back;
+                if let Some(log) = gate_log.as_mut() {
+                    writeln!(log, "rollback step={} from={} to={} quiet={}", steps, from, m, quiet_steps)?;
+                }
+            }
+        }
         // Collect off-policy trials by perturbing one uniformly chosen head. No inference overrides.
         if explore {
             if hold > 0 {
@@ -1467,12 +1611,39 @@ fn main() -> Result<()> {
                 hold = draw(&mut seed) as usize % 3;
             }
         }
-        let mut duration = exec_visual_action_97(&mut deck, m, s)?;
+        if steps >= 32 && (steps - 32) % 40 == 0 {
+            if let Some(file) = forks.as_mut() {
+                collect_forks(&deck, steps, m, s, &mut fork_rng, file, &mut rgb, mode == "fork7")?;
+            }
+        }
+        let no_progress_ok = if mode == "gate21" { no_progress_streak >= 2 } else { quiet_steps >= 2 };
+        if (mode == "gate17" || mode == "gate18" || mode == "gate21") && conflict_streak >= 2 && no_progress_ok && m != 0 {
+            let original_m = m;
+            m = 0;
+            gate_steps += 1;
+            if mode == "gate18" || mode == "gate21" {
+                rollback_m = Some(original_m);
+                if let Some(log) = gate_log.as_mut() {
+                    writeln!(log, "gate step={} original={} applied={} residual={:.6} conflict={} quiet={}", steps, original_m, m, residual, conflict_streak, quiet_steps)?;
+                }
+            }
+        }
+        if mode == "sense" {
+            if let Some(slot) = &mut sense {
+                slot.remember(&o.x_think, m, s);
+            }
+        }
+        let seq = action_masks(m, s);
+        let mut duration = seq.len();
+        for mask in seq {
+            apply_mask(&mut deck, mask, &mut buttons);
+            let _ = deck.clock_frame()?;
+        }
         // Separate, paired timing stress test only. Leave the last controller state untouched.
         if timing != 0 {
             for _ in 0..(draw(&mut timing) % 4) {
                 let held = MV9_MASKS[m];
-                apply_mask(&mut deck, held);
+                apply_mask(&mut deck, held, &mut buttons);
                 let _ = deck.clock_frame()?;
                 duration += 1;
             }
@@ -1491,6 +1662,12 @@ fn main() -> Result<()> {
         scores += scored as usize;
         hits += hurt as usize;
         deaths += death as usize;
+        quiet_steps = if scored || hurt || death { 0 } else { quiet_steps + 1 };
+        if mode == "gate18" || mode == "gate21" {
+            if let Some(log) = gate_log.as_mut() {
+                writeln!(log, "result step={} score={} hurt={} death={} quiet={} residual={:.6} conflict={} visual={:.6} act={:.6} scene_stable={} no_progress={}", steps, scored as u8, hurt as u8, death as u8, quiet_steps, residual, conflict_streak, last_visual_delta, last_act_delta, last_scene_stable as u8, no_progress_streak >= 2)?;
+            }
+        }
         let fields = [
             m as f32,
             s as f32,
@@ -1514,11 +1691,37 @@ fn main() -> Result<()> {
         (pm, ps) = (m, s);
         steps += 1;
     }
+    if let Ok(path) = std::env::var("DD2_MASKS") {
+        std::fs::write(path, buttons)?;
+    }
+    if let Some(file) = forks.as_mut() {
+        file.flush()?;
+    }
+    if let Some(log) = senses.as_mut() {
+        log.flush()?;
+    }
+    if let Some(log) = route_log.as_mut() {
+        log.flush()?;
+    }
+    if let Some(file) = rgb.as_mut() {
+        file.flush()?;
+    }
     pixels.flush()?;
     trace.flush()?;
     frames.flush()?;
     states.flush()?;
     snap(&mut deck, "end.png")?;
+    if mode == "gate17" {
+        std::fs::write(dir.join("gate17.txt"), gate_steps.to_string())?;
+    }
+    if mode == "gate18" {
+        if let Some(log) = gate_log.as_mut() { log.flush()?; }
+        std::fs::write(dir.join("gate18.txt"), gate_steps.to_string())?;
+    }
+    if mode == "gate21" {
+        if let Some(log) = gate_log.as_mut() { log.flush()?; }
+        std::fs::write(dir.join("gate21.txt"), gate_steps.to_string())?;
+    }
     println!("{steps} {frame} {scores} {hits} {deaths}");
     Ok(())
 }

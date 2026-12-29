@@ -1677,6 +1677,1133 @@
       "source_port": "",
       "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
       "target_port": ""
+    },
+    {
+      "id": "rel-18b7e509",
+      "invariant": null,
+      "label": "路线图汇总该示例的现役权重与复验命令，并给出下一阶段训练路线（本地 Rust 采随机抖动轨迹 → A100 真梯度 PPO/DAgger 更新 → 双起点通关验收 → 本地 nes.video_record 录屏，属提案）；该示例源码在 examples/nes_dd2/ 归档一份副本",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 22740,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 90,
+          "updated_at": "2026-12-27T23:34:41.309554500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_roadmap.NesDd2TrainingRoadmap",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "target_port": ""
+    },
+    {
+      "id": "rel-d14b8913",
+      "invariant": null,
+      "label": "路线图汇总对象级纯像素大脑（HOBJV30x / HCOM1 v3 血脉）的现役权重与复验命令，并记录纯像素对象检测避坑规则；该大脑源码在 examples/nes_dd2/ 归档一份副本",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 22740,
+          "task_id": "task_60895d3ee62f64a5d551854d941a31c3",
+          "turn": 90,
+          "updated_at": "2026-12-27T23:34:41.309559800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_roadmap.NesDd2TrainingRoadmap",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_obj_brain.NesDd2ObjBrain",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2effe8bc",
+      "invariant": null,
+      "label": "同属《双截龙2》纯像素视觉线但视觉口径不同：对象级小脑把画面压成 8 个手工像素对象槽并导出 HOBJV30x，序列大脑改为 8 通道端到端卷积视觉器官（当前帧 + 2 倍帧差 + 坐标）配双层 HCOM1 v3 与循环 q_chain，权重格式为 HVIS0003 的 .hvis。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 818,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 1,
+          "updated_at": "2026-12-29T10:51:09.896902600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_obj_brain.NesDd2ObjBrain",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2c131ce9",
+      "invariant": null,
+      "label": "沿用同一条 HCOM1 v3 算子血脉（8×8 非交换算子 + 临时 64×64 低秩动态门禁夹逼，τ∈[0.001,0.045]、soft_cap 上限 2.0、0.92^i 衰减），但序列大脑用 128×120 更高分辨率输入与 think/act 两层中继，训练老师是自身画面变化预测而非 WRAM 痛觉门控。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 818,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 1,
+          "updated_at": "2026-12-29T10:51:09.896905900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_cerebellum.NesDd2Cerebellum",
+      "target_port": ""
+    },
+    {
+      "id": "rel-6b48d112",
+      "invariant": null,
+      "label": "同属《双截龙2》纯视觉自主驱动：序列大脑由独立 Rust 播放器（tetanes_core）批量实机采样并按动作索引固定驻留步长驱动，模型不读 WRAM、不做地形 / 坐标特判；契约上沿用 HCOM1 v3 的动态门禁曲面。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 818,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 1,
+          "updated_at": "2026-12-29T10:51:09.896906800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "target_port": ""
+    },
+    {
+      "id": "rel-1e02be95",
+      "invariant": null,
+      "label": "路线图提议的『本地多核 Rust 采样 → A100 真梯度 PPO/DAgger』之外的另一条续训路径：序列训练包全程纯 CPU 只微调末端参数，用画面变化预测自监督 + 带符号奖励 margin 选模，权重以只读快照隔离。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 818,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 1,
+          "updated_at": "2026-12-29T10:51:09.896908600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_roadmap.NesDd2TrainingRoadmap",
+      "target_port": ""
+    },
+    {
+      "id": "rel-2392aa46",
+      "invariant": null,
+      "label": "序列训练不看 WRAM 探针：掉血 / 得分 / 掉命事件全部由 play.rs 从画面 HUD 矩形按像素差阈值（得分框 ≥8、血量点亮像素下降 ≥22、命数框 ≥8）判出并写入 trace.f32 的事件列。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 818,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 1,
+          "updated_at": "2026-12-29T10:51:18.435174500+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_wram_probe.NesDd2WramProbe",
+      "target_port": ""
+    },
+    {
+      "id": "rel-733d3e9c",
+      "invariant": null,
+      "label": "该提案直接针对此训练包：现役 scripts/dd2_sequence/train.py 的奖励塑形只有 HUD 事件三列加权（得分 − 0.8×掉血 − 2×掉命）加 0.035×动作损失 + 0.08×anchor，事件真空段动作项无梯度；提案补的挫败 / 无聊等神经感官与行为因果学习尚未落地，验证需走消融实验。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1030,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 2,
+          "updated_at": "2026-12-29T10:54:39.151691700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-1bdd4607",
+      "invariant": null,
+      "label": "共享情绪职责边界公理（情绪 / 感受只作内部倾向注入 Goal 态 X_0 或独立状态槽，不在输出端硬编码覆盖）；提案把该公理延伸到推理期持续存在、可积累可衰减的神经感官内部状态。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1030,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 2,
+          "updated_at": "2026-12-29T10:54:39.151695300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8d3d16b2",
+      "invariant": null,
+      "label": "序列训练包内嵌的独立感受器官：play.rs 在 mode=sense|zero_sense 时加载第 10 个参数 sense.bin（HSEN0001），每步 observe/remember 更新 30D 感受槽并写 sense.f32，再经 forward_chw_q 以有界偏移注入 Act 目标态；zero_sense 完全不更新感受且其 trace.f32 必须与 base 逐字节一致。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1968,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 3,
+          "updated_at": "2026-12-29T11:14:49.397699300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sense.NesDd2SenseOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-812d858f",
+      "invariant": null,
+      "label": "提案中「感受必须在冻结参数的推理期持续生效」部分在此落地（30D 可积累可衰减感受槽 + 有界偏移注入 Act 目标态）；提案里的痛觉/成就感/挫败感等完整感受分类与行为意义理解仍未实现。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1968,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 3,
+          "updated_at": "2026-12-29T11:14:49.397702200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sense.NesDd2SenseOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-d4cf81c3",
+      "invariant": null,
+      "label": "沿用情绪职责边界公理：感受只作为内部倾向注入目标态（Act 目标态偏移 0.055×gate），不在输出端硬编码覆盖按键。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 1968,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 3,
+          "updated_at": "2026-12-29T11:14:49.397703300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sense.NesDd2SenseOrgan",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_stage1_example.NesDd2Stage1Example",
+      "target_port": ""
+    },
+    {
+      "id": "rel-02c8f694",
+      "invariant": null,
+      "label": "永久知识记忆提案拟以现有 SQLite 增量记忆引擎（record 来源追踪 + stale 标记与墓碑清理）作为跨启动持久化层，配合冻结权重与 128D 共享球面，使主体仅靠记忆库的新增与修正即可在环境中持续变熟练。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 2561,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 7,
+          "updated_at": "2026-12-29T11:26:38.805185+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.memory_engine.HermitCrabMemoryEngine",
+      "target_port": ""
+    },
+    {
+      "id": "rel-f536d4db",
+      "invariant": null,
+      "label": "第五轮接入序列训练包的跨局只读视觉路线记忆：play.rs 新增 mode=route（第 10 参数 ROUTES）并落盘 route.f32，round5.py 与 audit_route.py 在 scripts/dd2_sequence/ 内按记忆快照 sha256 链做单进程每局采集与 base|retain|clear 配对审计。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3344,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 8,
+          "updated_at": "2026-12-29T11:45:47.765260300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_route.NesDd2RouteMemory",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5ed889d1",
+      "invariant": null,
+      "label": "同属权重冻结、只在推理期有界改写 Act 目标态的外挂模块：感受以 0.055×gate 偏移叠加，路线记忆以 goal += 0.45×(hint − goal) 插值；play.rs 的第 10 个参数在 sense|zero_sense 与 route 间互斥，加载 routes 时不再加载 sense。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3344,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 8,
+          "updated_at": "2026-12-29T11:45:47.765264200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_route.NesDd2RouteMemory",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sense.NesDd2SenseOrgan",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c54a16c0",
+      "invariant": null,
+      "label": "第六轮视觉比较提案直接针对地点识别：现役 route.rs 只用整体 128D 视觉语义向量的平滑与半径最近邻判定地点，提案要求先做空间对齐与成分分解、按共同成分认地点并消去可解释变化（敌人等局部对象变化不应把旧地点判成新地点）；此为待验证假设，不构成已确认因果。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 3563,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 9,
+          "updated_at": "2026-12-29T11:51:14.254574100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_route.NesDd2RouteMemory",
+      "target_port": ""
+    },
+    {
+      "id": "rel-9d46fa19",
+      "invariant": null,
+      "label": "第七轮直接复用并冻结第六轮 Compare 编码器与 appearance/distort/raw_episode/pack/FORK 口径（track7.base 断言第六轮权重文件 sha256）；第六轮做帧内配准、变化检测与场景检索，第七轮只在其固定特征上做跨帧局部再识别与动作效应归因，编码器参数全程不动。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4835,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 11,
+          "updated_at": "2026-12-29T12:17:23.173618900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_compare6.NesDd2Compare6",
+      "target_port": ""
+    },
+    {
+      "id": "rel-9963b904",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence 序列训练包：play.rs 复用 fork 三臂采集机制并为第七轮新增 fork7 稠密采样（intervention/collect_forks 增加 dense 参数、每 40 步取 6 个 tick 的 RGB），第七轮权重只离线保存，未接入 play.rs 的手柄决策链路。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4835,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 11,
+          "updated_at": "2026-12-29T12:17:23.173621700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c150a279",
+      "invariant": null,
+      "label": "提案中「与其他行动比较」与「哪些变化来自自身行动」两点的离线落地探索：第七轮用动作对动作差异做 patch 级效应定位，并做换动作/换画面消融，但仍只在离线评估中出现，不进入推理期、感受槽或策略输入。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 4835,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 11,
+          "updated_at": "2026-12-29T12:17:23.173622800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-97754c28",
+      "invariant": null,
+      "label": "视觉嵌套表达式提案的直接动因来自第七轮跨帧追踪的实测：持续移动场景下联合两帧历史未优于仅用最近一帧，因此提案主张改变历史信息的表达方式而不是增加输入帧数；第八轮已按此方向离线实装（见 code.hermitcrab.nes_dd2_nested8），该提案不改变 track7 的离线评估口径与未接入 play.rs 的现状。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 5135,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 12,
+          "updated_at": "2026-12-29T12:33:25.062232500+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 5794,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 13,
+          "updated_at": "2026-12-29T12:45:41.568555900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0709fbc2",
+      "invariant": null,
+      "label": "第八轮离线落地「视觉嵌套表达式」提案的一部分：tile 级 8×8 嵌套关系状态、编码前 wake 动态关注门控与含 HUD 事件漏检加权的损失；成分消去目标、二阶规律延续、器官多频率节拍与嵌套压缩为记忆节点仍为提案，且权重未接入 play.rs。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 5794,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 13,
+          "updated_at": "2026-12-29T12:45:41.568559+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-37d0b7c9",
+      "invariant": null,
+      "label": "第八轮模块直接复用第六轮产物：compare6.Gate 作为门控与编码激活、compare6.pack 编码动作，父权重同为冻结的第六轮 Compare 编码器，数据由 round6.py collect 的 --stream（mode=normal、ticks=[]）采集的 30 局 clips 构建。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 5794,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 13,
+          "updated_at": "2026-12-29T12:45:41.568560100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_compare6.NesDd2Compare6",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8423c369",
+      "invariant": null,
+      "label": "第八轮是对第七轮结论（持续移动场景下联合两帧历史未优于仅用最近一帧）的直接回应：不再增加输入帧数，而是在每个 tile 上维护递归嵌套关系状态并配门控；但第八轮实测显示单路 CPU 延迟未降，仅批量摊销后才更快。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 5794,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 13,
+          "updated_at": "2026-12-29T12:45:41.568561400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "target_port": ""
+    },
+    {
+      "id": "rel-01c2cce0",
+      "invariant": null,
+      "label": "第九轮细化的表达式图提案以 HCOM1 现役 nested_q_expr 为差距依据：它是由逐层稀疏算子轨迹筛出代表证据后反推的可读表达式字符串，尚无保留子式引用、可重新展开与增量重算的持久化表达式图。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 6349,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 15,
+          "updated_at": "2026-12-29T12:52:44.610445200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.hcom1_operator.Hcom1Operator",
+      "target_port": ""
+    },
+    {
+      "id": "rel-b9448e82",
+      "invariant": null,
+      "label": "第九轮表达式图跑在完全冻结的第八轮权重之上：frozen() 以 sha256 校验 nested.pt 并断言 fit.json 的 parent 摘要，叶子操作数直接复用 Nested 的 encode/proposal/left/right，组合式与 wake 门控线索口径（4 维 motion/neighbors/prior/amax，组合 tanh((L@V − old@R)×0.45)）都与第八轮一致，因此表达式图不改预测、只改推理的保存与复用方式。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 6939,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 16,
+          "updated_at": "2026-12-29T13:04:04.867227200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_expression9.NesDd2Expression9",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "target_port": ""
+    },
+    {
+      "id": "rel-9496895b",
+      "invariant": null,
+      "label": "第九轮离线模块位于同一 scripts/dd2_sequence/ 训练包，直接复用 event_cache 的事件缓存与 8 步窗口口径、nested8 的 Nested/neighbors，并为 round6.py 的 collect 增加 stream/graph 旗标采集整局 clip；它仍只消费离线缓存，没有 play.rs 入口，手柄决策路径未变。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 6939,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 16,
+          "updated_at": "2026-12-29T13:04:04.867230900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_expression9.NesDd2Expression9",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-69914b86",
+      "invariant": null,
+      "label": "第十轮提案要求先做把「定期重新观察环境 / 完整视觉刷新」与「清空历史认知」拆开的消融；对照对象是现役 nested8 状态按固定 8 步窗口独立起步、新状态覆盖旧状态的清零行为，用于区分长期退步成因，该消融属提案未实装。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 7063,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 17,
+          "updated_at": "2026-12-29T13:04:52.941404800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "target_port": ""
+    },
+    {
+      "id": "rel-90cb2b4e",
+      "invariant": null,
+      "label": "冻结第八轮 nested.pt 视觉权重与嵌套状态更新式 tanh(0.45×(left@value − old@right))（经 expression9 的 compose/operands 复用）；只在其上新增按 tile 的历史路由，不训练视觉。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 7528,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 18,
+          "updated_at": "2026-12-29T13:14:02.539156700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history10.NesDd2History10",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "target_port": ""
+    },
+    {
+      "id": "rel-22450365",
+      "invariant": null,
+      "label": "复用 expression9 的 gates/operands/compose/frozen 与 WEIGHTS 摘要冻结，把第九轮「整局连续有序表达式图」口径延伸为可学习的历史路由（清零 / 保留 / 回看），回看只重算上一窗口最后 SPAN 步的缓存子式。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 7528,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 18,
+          "updated_at": "2026-12-29T13:14:02.539160+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history10.NesDd2History10",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_expression9.NesDd2Expression9",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ecf5f318",
+      "invariant": null,
+      "label": "选择器内部门沿用第六轮 compare6.Gate，事件窗口与 tile 口径沿用第八轮 event_cache（T=8 步窗口、K=48 个 8×8 tile）。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 7528,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 18,
+          "updated_at": "2026-12-29T13:14:02.539161200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history10.NesDd2History10",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_compare6.NesDd2Compare6",
+      "target_port": ""
+    },
+    {
+      "id": "rel-e867607d",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence/ 纯视觉序列大脑离线脚本包：只消费离线事件缓存，play.rs 无 history10 入口，手柄决策仍走原序列大脑。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 7528,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 18,
+          "updated_at": "2026-12-29T13:14:02.539162100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history10.NesDd2History10",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-991cd483",
+      "invariant": null,
+      "label": "第十一轮历史失效门直接承接第十轮三路历史选择器：训练与评测脚本从 history10 导入 Selector / training_examples / sequential，只在训练侧增加 onset 与血条变化样本重加权并产出 expiry.pt，评测沿用同一 valid 复现与 held 一次性留出口径。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8193,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 19,
+          "updated_at": "2026-12-29T13:29:01.349208600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history11.NesDd2History11",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_history10.NesDd2History10",
+      "target_port": ""
+    },
+    {
+      "id": "rel-fc0db3f8",
+      "invariant": null,
+      "label": "同属《双截龙2》序列大脑的离线模块，沿用冻结的第八轮视觉与嵌套表达式栈；失效门尚未接入 play.rs，手柄决策仍走原序列大脑。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8193,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 19,
+          "updated_at": "2026-12-29T13:29:01.349213100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_history11.NesDd2History11",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-3466d476",
+      "invariant": null,
+      "label": "复用第十二轮 Conflict 检测器与同一套 68 维特征（当前视觉 + 上一步预测 + 帧差均值 + wake 门控），但特征拼装在 rewrite13.episode 里重写了一份；改动 conflict12.make 的特征口径时两处须同步，否则冲突步定位与训练时的输入分布会静默分叉。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665832700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_rewrite13.NesDd2Rewrite13",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "target_port": ""
+    },
+    {
+      "id": "rel-5aeac546",
+      "invariant": null,
+      "label": "在完全冻结的第八轮 nested 权重上训练：frozen() 按路径加载 dd2-round8/events/last/nested.pt 且 requires_grad_(False)，不校验 WEIGHTS 摘要（与 expression9.frozen() 的摘要断言口径不同）。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665838800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_nested8.NesDd2Nested8",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8ebe3c5d",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence/ 离线训练包，输入走 event_cache 的 read / rows('held') + build；只离线消费事件缓存，没有 play.rs 入口，手柄决策路径未变。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665840800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-b804568a",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence/ 离线模块，加载冻结的第八轮 nested.pt 与第十二轮 conflict.pt；未接入 play.rs、未替换手柄策略、也未接入神经感官。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665842600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_rewrite13.NesDd2Rewrite13",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-1a58e976",
+      "invariant": null,
+      "label": "以 expression9 的 Expressions / gates 建整局表达式图，调用 Expressions.revise 做单列局部重算，并以「把编辑后的输入喂回、沿用原图同一张门控掩码重建整张图」为基准断言最大误差 < 1e-4；掩码对齐后该等价性门禁通过，局部改写可替代全量重算。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665837+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231375400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_rewrite13.NesDd2Rewrite13",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_expression9.NesDd2Expression9",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c925d9e0",
+      "invariant": null,
+      "label": "该脚本是第十二轮提案第二步「把回溯判断接入第九轮表达式图做增量重算并断言与全量重算一致」的离线门禁实现，掩码对齐后断言通过；提案随后的神经感官接入由第十四轮 sense14.py 落地、单维度方向门控由第十五轮 direction15.py 离线尝试，实时实机接管仍未开始。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 8671,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 21,
+          "updated_at": "2026-12-29T13:39:46.665844200+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231378600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_rewrite13.NesDd2Rewrite13",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-737e42d4",
+      "invariant": null,
+      "label": "直接复用 conflict12 的冻结视觉大脑（frozen()）与 make() 的 68 维特征训练 68→24→2 的 Tendency 小网络，把冲突倾向乘 0.055 写入 30D 感受向量的最后两维，不碰按键。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231380200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sense14.NesDd2Sense14",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "target_port": ""
+    },
+    {
+      "id": "rel-baf78961",
+      "invariant": null,
+      "label": "加载第十二轮冻结的 conflict.pt，并在 direction15.episode 里手写同一套 68 维特征 [x, prev, delta.mean(-1), gates]；改动 conflict12.make 的特征口径时此处须同步，否则冲突概率会与训练分布静默分叉。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231381300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_direction15.NesDd2Direction15",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "target_port": ""
+    },
+    {
+      "id": "rel-c9c940a2",
+      "invariant": null,
+      "label": "同源：两者都消费冻结的第十二轮冲突倾向，第十四轮把它变成 30D 感受槽里的有界倾向（0.055 上限），第十五轮把它变成方向位门控（阈值 0.90）；两者都只离线产出张量 / 门控后的 actions.bin，均未接入 play.rs 实时控制器。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231382200+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_direction15.NesDd2Direction15",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sense14.NesDd2Sense14",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0574f8d6",
+      "invariant": null,
+      "label": "第十二轮提案第三步「神经感官接入」的离线落地：冲突倾向作为有界内部倾向注入既有 30D 感受槽（上限 0.055、action_override=0），不在输出端硬编码覆盖按键，符合情绪职责边界公理。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231383300+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sense14.NesDd2Sense14",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-8790658f",
+      "invariant": null,
+      "label": "第十二轮提案第四步「小范围只影响一个行为维度（是否继续当前方向）」的离线尝试：只清方向位、保留攻击与跳跃位，但仍是预计算轨迹上的门控，不是在线闭环。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231384100+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_direction15.NesDd2Direction15",
+      "source_port": "",
+      "target_entity": "js:decision.hermitcrab.nes_dd2_senses.NeuroSenseSystemProposal",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0466322d",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence/ 离线模块，消费 event_cache 的 held 局与每步 88 个 f32 的 trace.f32；未接入 play.rs 入口，实时手柄决策路径未变。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231384900+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_direction15.NesDd2Direction15",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-68cfc044",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence/ 离线模块，输入走 event_cache / conflict12.make；未改 sense.bin、未接 play.rs 的 sense 模式，实时手柄决策路径未变。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 9618,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 22,
+          "updated_at": "2026-12-29T13:53:59.231385700+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sense14.NesDd2Sense14",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-b8f24748",
+      "invariant": null,
+      "label": "加载第十二轮冻结的 conflict.pt，并在 causal_prob 里手写同一套 68 维特征 [x, prev, delta.mean(-1), gates]，sigmoid 后在 tile 维 amax；改动 conflict12.make 特征口径时 online16 与 direction15 / rewrite13 须同步。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10171,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 23,
+          "updated_at": "2026-12-29T14:00:10.766378400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_online16.NesDd2Online16",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_conflict12.NesDd2Conflict12",
+      "target_port": ""
+    },
+    {
+      "id": "rel-19c6b65a",
+      "invariant": null,
+      "label": "同属只清方向位的离线门控：第十六轮在第十五轮单阈值（0.90）基础上追加保守条件——连续两步冲突 + 该步无推进 + 无受伤/掉命四条同时成立才暂停方向，并内置未来帧扰动自检；两者都只改写已录 actions.bin，均未接入 play.rs 实时控制器。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10171,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 23,
+          "updated_at": "2026-12-29T14:00:10.766381600+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_online16.NesDd2Online16",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_direction15.NesDd2Direction15",
+      "target_port": ""
+    },
+    {
+      "id": "rel-ce4e66ba",
+      "invariant": null,
+      "label": "第十六轮离线方向门控的下一阶段提案（把同一门控应用到实时闭环的下一步动作）已在 play.rs 以独立的 gate17 mode 落地：判据为 residual = mean|x_think − chain| > 0.08 与 quiet_steps，不加载 conflict.pt，与第十六轮 68 维冲突概率口径不同源；闭环下方向位断言必须限定在被门控步，审计口径见 sequence 的 gate17 规则。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10171,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 23,
+          "updated_at": "2026-12-29T14:00:10.766383100+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 10766,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 25,
+          "updated_at": "2026-12-29T14:11:06.715022800+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_online16.NesDd2Online16",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-73598691",
+      "invariant": null,
+      "label": "在 play.rs 落地并由 main 分派的在线方向门控（gate17 用 residual + HUD quiet_steps，gate21 用视觉 / x_act / 场景稳定代理 + 衰减式冲突记忆，下一步 rollback_m 恢复方向位）与第十六轮 offline16 的保守方向门控目标相同（暂停当前方向、保留攻击与跳跃位），但判据不同源：在线门控不加载第十二轮 conflict.pt 的 68 维冲突概率模型，且只在 play.rs 实时路径里生效。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 10567,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 24,
+          "updated_at": "2026-12-29T14:08:07.017855200+00:00"
+        },
+        {
+          "note": "archivist update",
+          "seq": 12038,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 29,
+          "updated_at": "2026-12-29T14:48:12.168370+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_online16.NesDd2Online16",
+      "target_port": ""
+    },
+    {
+      "id": "rel-05909264",
+      "invariant": null,
+      "label": "同属 scripts/dd2_sequence 离线脚本家族：只读局目录里的 frames.u16 与 trace.f32（每步 88 个 f32）做离线统计，未接入 play.rs 实时控制器，也未修改默认控制器或训练配方。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 12236,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 30,
+          "updated_at": "2026-12-29T14:53:23.220453400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_progress22.NesDd2Progress22",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_sequence.NesDd2Sequence",
+      "target_port": ""
+    },
+    {
+      "id": "rel-0a5499b2",
+      "invariant": null,
+      "label": "第七轮 track7.py 已有跨帧追踪与动作效应模块；本轮探针的负结论把下一阶段指向对象级连续跟踪（分离主角 / 敌人 / 平台梯子 / 镜头运动），并用对象间相对位置变化定义有效推进（提案）。",
+      "provenance": [
+        {
+          "note": "archivist update",
+          "seq": 12236,
+          "task_id": "task_413993146c86151dd533d655a5e3aae7",
+          "turn": 30,
+          "updated_at": "2026-12-29T14:53:23.220457400+00:00"
+        }
+      ],
+      "relation": "relates_to",
+      "severity": "info",
+      "source": null,
+      "source_entity": "js:code.hermitcrab.nes_dd2_progress22.NesDd2Progress22",
+      "source_port": "",
+      "target_entity": "js:code.hermitcrab.nes_dd2_track7.NesDd2Track7",
+      "target_port": ""
     }
   ]
 }

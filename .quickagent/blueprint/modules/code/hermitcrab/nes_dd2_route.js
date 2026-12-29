@@ -1,0 +1,22 @@
+class NesDd2RouteMemory {
+  static kind = "module";
+  static domain = "code";
+  static tags = ["python","rust","nes","double_dragon_2","hermitcrab","sequence_model","route_memory","cross_episode_memory","hroute02","frozen_weights","read_only_recall","tetanes_core"];
+  static anchors = ["scripts/dd2_sequence/route_memory.py","scripts/dd2_sequence/route.rs","scripts/dd2_sequence/round5.py","scripts/dd2_sequence/audit_route.py","scripts/dd2_sequence/test_route.py","scripts/dd2_sequence/play.rs","docs/HERMITCRAB_DD2_SEQUENCE_TRAINING.md"];
+  static summary = "《双截龙2》序列大脑的跨局只读视觉路线记忆（.routes HROUTE01/HROUTE02）：route_memory.py 离线把学习局经历巩固成视觉情景节点（128D 语义槽 + 0.06 球面平方半径、三重稳定判定、1024 节点上限）、有向通路（只记实测前向转移、边计数 >=2）、按（节点, 动作）的负知识与替代目标原型，并用实测前向边做反向 BFS 生成单跳目标与中间节点 follow 续接；round5.py 用每局独立进程采集 learn1..3 并跑 12 开局延迟 × base|retain|clear 对照；play.rs 的 mode=route 加载 .routes 后仅以 goal += 0.45×(hint − goal) 的有界插值影响 Act 目标态，神经网络权重与动作头全程不动；audit_route.py 做无学习配对审计并断言 clear 与原版落盘逐字节一致。";
+  static rules = [
+    "scripts/dd2_sequence/route_memory.py 把学习局的视觉经历离线巩固成 .routes 旁路文件，运行时只有 route.rs 读取它：召回的 goal 只是 Act-HCOM 的输入，从不是按键指令，不读取模拟器状态或 HUD 事件；检索键只能是像素视觉情景的 128D 语义槽，禁止用回放、ROM 地址、关卡标签或帧号做键。",
+    "情景节点识别：候选键取自每步 128D 语义槽，nearest 用精确平方距离（含 smooth_unit 的 epsilon）且阈值 RADIUS=0.06（首次采集后固定）；stable 只有在连续三个决策步命中同一节点时才承认该节点，否则记 -1，因此陌生画面与一闪而过的画面会被弃认；extend 只接纳与现有节点最大余弦相似度低于 1-RADIUS/2 的新观测，节点上限 LIMIT=1024，未知观测只能新增节点而不会强行匹配到已知道情景。",
+    "episode 的证据口径：遍历 trace 第 36 步到 len−24 的 24 步窗口，要求窗口内 HUD 每步可见且无掉命事件（sig[:,2]），动作索引 a = mv9*7 + sk7；窗口内无得分事件且 bad[i:i+12] 均值 >= 0.4 记为低收益（low），有得分且无掉血记为有效（good）。有向边只从第 i+1..i+24 步中真实观察到的另一个节点 v 记录，绝不靠把已观测边反向推导；原目标原型只采信执行动作等于 a、记忆召回标志为 0 且非低收益/非掉血的步（探索、时序扰动或被记忆改写的动作不能充当另一按键的神经网络目标样本）。",
+    "每局最多一票：merge 按（节点, 动作）累计 visits，并以来源局为单位把该局面判为 useful 或 fail（bad*2>=seen 才算 fail）或 neutral；同一局长循环不算多份独立证据。avoid(row) 要求失败局数 f>=2、且 f>2g（g 为有效局数）、且 f*2>=neutral——正面反证可以撤销警告，系统永不硬性封禁某个按键。",
+    "跨启动去重：consolidate 对每局 actions.bin 去掉 1172+delay 前导后做 sha256，相同控制器历史换个开机延迟重放不算第二张独立选票；原始对局目录仍保留以便复现。",
+    "route_table 的通路合成：有向边入表需观测计数 >=2 且该动作在 u 上未被判为低收益；roots 是拥有排名 >=2 的有效替代动作且实测评测出度 >=2 的节点；在实测前向边上做反向 BFS 得到各节点的 target/depth/via。若节点有本地有效替代动作（rank>=2）则优先用本地替代而不绕远路；既无本地替代也不在 BFS 路径上的节点只保留 avoid 掩码并弃权（记住失败但不给没有支撑的方案）。中间节点的下一跳单独存放在 follow 表中，普通路过中间节点绝不会激活它。",
+    "分阶段链式巩固：consolidate(number) 支持 1..3 三轮，每轮都断言 scope.json（{model: parent .hvis 的 sha256, rom: rom 的 sha256, task: 'dd2-stage1-progress-v1'}）一致、上一轮 .routes 的 sha256 等于本轮 episodes.json 的 source；memory{n}.json 归档存储 centers、evidence、goals、edges、routes 与 summary；empty.routes 是合法的空快照（HROUTE01，n=0，radius=1.0），作为第一轮的父记忆与 clear 对照。",
+    ".routes 二进制格式：8 字节魔数 HROUTE01 或 HROUTE02 + u32 节点数 + f32 radius；HROUTE02 每节点 = 128 个 f32 key + u64 avoid 动作位掩码（拆成 lo/hi 两个 u32）+ i32 target + 64 个 f32 替代目标向量 + i32 via + u32 depth + 64 个 f32 follow 目标（HROUTE01 缺这最后 66 字）。route.rs 的 load 断言文件长度正好等于 16 + n*(195 + 66(若 v2))*4、n<=4096、radius 在 (0,4]、target/via 落在 [-1,n) 且全部数值有限；改动写端字段顺序或个数会直接打破加载。",
+    "route.rs 只读召回流程：先用 0.75/0.25 的 EMA 平滑每步 128D 视觉语义槽再经 smooth_unit_128 得到 key，在半径内找最近节点；命中需连续驻留（dwell）至少 3 步；只有当前动作索引（mv*7+sk）落在节点 avoid 掩码内才会发出提示；target < 0 表示用本地替代目标，target >= 0 还要求该目标节点本局已访问过，并设置 pending/depth 与 ttl=96 步来驱动 follow 续接（仅当 via==pending 且 depth 变浅时触发）。提示只以 goal += 0.45×(hint − goal) 的有界插值写入 Act 目标态，不访问动作头或控制器。",
+    "play.rs 的 route 模式：命令行 play ROM MODEL DIR DELAY SEED FRAME_LIMIT MODE TIMING_SEED [SENSE|ROUTES]，第 10 个参数仅在 sense|zero_sense|route 时必需；route 模式要求冻结权重里同时存在 mv9 与 sk7 两个动作头，否则直接报错；route 模式下每决策步写 route.f32，每步 197 个 f32 = key(128) + original 目标(64) + event(5)，event = [命中节点或 -1, 动作索引, 召回标志 0/1, target 或 pending, 最小平方距离]；seed != 0 才启用离策略探索扰动；目标目录已存在 trace.f32 时拒绝覆盖。",
+    "round5.py 的采集与对照：每局一个全新进程，阶段为 learn1/learn2/learn3/eval，全部阶段用 scope.json 锁定同一 model+rom 指纹；每个学习阶段 8 局（4 局 seed=0 纯策略 + 4 局离策略种子）；eval 为 12 个开局延迟 × base|retain|clear 三标签，其中 base 走 mode=base 不加载记忆、retain 加载最新 memory 快照、clear 加载 empty.routes；子进程环境固定 DD2_MASKS、DD2_PAIRED_BOOT=1、RAYON_NUM_THREADS=1，并断言 actions.bin 大小为 1172+delay+frames、route.f32 大小为 steps*197*4；episodes.json 记录来源记忆的 sha256。",
+    "audit_route.py 是无学习、无选模的配对审计：断言 base 与 clear 的 trace.f32 / actions.bin / end.png 逐字节同摘要（即清空记忆后行为回到原版、变化只来自记忆而非权重），断言记录中的命中节点等于按归档字典重算的 nearest 结果，断言动作与模型自身 argmax 不同只发生在召回步；低收益选择、召回次数、改变决策数、返回提示数与 96 步内目标节点复现都只是事后代理指标，低收益不等于真实死胡同；输出按开机延迟分成 plain 与 timing（delay>=150）两组汇总。",
+    "scripts/dd2_sequence/test_route.py 覆盖四项口径：不同局才算独立证据且正面反证可撤销警告、返回提示必须依赖实测前向路径而非假设可逆、本地有效替代会压过绕路方案、陌生或一闪而过的画面必须弃认（stable 需连续三次一致）。"
+  ];
+}

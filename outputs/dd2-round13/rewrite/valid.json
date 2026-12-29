@@ -1,0 +1,52 @@
+{
+  "split": "valid",
+  "weights": "4b136563a7b98c146547e952dcb301ee659bac9b85b644d35420830d69d",
+  "rows": [
+    {
+      "name": "valid_20",
+      "conflicts": 30247,
+      "t": 730,
+      "col": 20,
+      "added": 232,
+      "full_nodes": 11091,
+      "local_nodes": 232,
+      "max_error": 0.0,
+      "ratio": 0.0209178613290055
+    },
+    {
+      "name": "valid_21",
+      "conflicts": 17411,
+      "t": 28,
+      "col": 25,
+      "added": 661,
+      "full_nodes": 6935,
+      "local_nodes": 661,
+      "max_error": 0.0,
+      "ratio": 0.09531362653208364
+    },
+    {
+      "name": "valid_22",
+      "conflicts": 50607,
+      "t": 19,
+      "col": 26,
+      "added": 358,
+      "full_nodes": 13353,
+      "local_nodes": 358,
+      "max_error": 0.0,
+      "ratio": 0.026810454579495244
+    },
+    {
+      "name": "valid_23",
+      "conflicts": 36375,
+      "t": 724,
+      "col": 13,
+      "added": 64,
+      "full_nodes": 12516,
+      "local_nodes": 64,
+      "max_error": 0.0,
+      "ratio": 0.005113454777884308
+    }
+  ],
+  "max_error": 0.0,
+  "mean_ratio": 0.03703884930461717
+}

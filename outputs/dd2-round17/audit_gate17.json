@@ -1,0 +1,14 @@
+{
+  "steps": 981,
+  "frames": 14963,
+  "gate_steps": 0,
+  "changed_frames": 0,
+  "direction_only": true,
+  "base_score": 15,
+  "gate_score": 15,
+  "base_hurt": 3,
+  "gate_hurt": 3,
+  "base_death": 0,
+  "gate_death": 0,
+  "unexpected": false
+}

@@ -1,6 +1,6 @@
 # 交接记录 · QuickAgent 进程内 `qa-hermitcrab` + `201 Qwen4` 自问自答闭环
 
-> **双截龙 2 · 连续视觉续训**：[结果、下一轮采集与复验](HERMITCRAB_DD2_SEQUENCE_TRAINING.md)。8 局留出预测损失下降 2.02%，未确认通关；先延长对局核实失败信号。离线核验：`python3 scripts/dd2_sequence/verify.py`。
+> **双截龙 2 · 第十一轮历史失效门**：[训练与复验](HERMITCRAB_DD2_SEQUENCE_TRAINING.md)。失效加权选择器留出 F1 0.65421，低于第十轮 0.65469；突发与血条变化未改善，保留原策略。
 
 > **日期**：2026-12-26
 
