@@ -1,5 +1,7 @@
 # HermitCrab（寄居蟹）核心闭环架构规格与堵点核对文档
 
+> **R23 双槽检索**：[结果与复验](hermitcrab-relations/r23/README.md)。统一候选：双槽探针 39.36%，独立 144.51 KiB 轻量头 27.34%，原生 12.79%。未部署。构建 r23_tap 后运行 `python3 -B scripts/hermitcrab_relations/r23_audit.py docs/hermitcrab-relations/r23`。
+
 > **R22 冻结关系读出**：[报告与复验](hermitcrab-relations/r22/README.md)。同题八选一：末层目标探针 48.44%，q_gap 探针 42.58%，原生匹配 12.79%。仅诊断，未改正式权重。构建 r22_tap 后运行 `python3 -B scripts/hermitcrab_relations/r22_audit.py docs/hermitcrab-relations/r22`。
 
 > **R21 分级诊断**：[结果与复验](hermitcrab-relations/r21/README.md)。冻结结构路线 L0 同物检索 17.97%，L1 反求 11.33%（去初态 12.11%），未证实单步收益。未改权重。构建 r20_probe、r21_ladder 后执行 `python3 -B scripts/hermitcrab_relations/r21_audit.py docs/hermitcrab-relations/r21`。

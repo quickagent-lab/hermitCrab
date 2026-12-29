@@ -1,0 +1,39 @@
+{
+  "hashes": {
+    "scripts/hermitcrab_relations/r23_lab.py": "4a1dff37a5b80a26cac210588f8ac594f5e5ce1dc8b39a0ef95ccd6bae4fc819",
+    "scripts/hermitcrab_relations/r23_run.py": "2bb949cac65b2379f1b6a2c54247e350067ec82f953614a69e5d2df2fc87f406",
+    "scripts/hermitcrab_relations/r23_audit.py": "79f69e5a83f094a70e049a9c27ac3e3c5d0f59533f618b30acc35d8d60a5c602",
+    "scripts/hermitcrab_relations/test_r23.py": "383a9ea843ed40df667fedc01170690f94133f94caa01712375f8c87da889097",
+    "scripts/r23_tap/Cargo.toml": "115d75f9c1f82f92d2114c6b4d13e968aba4b3b834a0b1415cc82a5e00618696",
+    "scripts/r23_tap/Cargo.lock": "b7fba733b74c96c978c8a5f8e6718717288915d824247b21aaef4697699d1fa6",
+    "scripts/r23_tap/build.rs": "e15c0ac8f86d8ab508ecf30ccfbbb2a4881d3904dc77cdd9a78a77f7d46a86e8",
+    "scripts/r23_tap/src/main.rs": "1de6a8f96421a926aa3e1680ea2b89b336504f9a1452dd91c198a6394ea2ff3d",
+    "scripts/r23_tap/src/compact.rs": "cae687ea0a81482c68e77e79c10d5748e54e713952c07e512b25601a7dc37c30",
+    "docs/hermitcrab-relations/r23/PROTOCOL.md": "a38e39af5338f689edb7dccf8469af8cb841a8075489bfe601927bf12af3ec8e",
+    "docs/hermitcrab-relations/r20/weights.npz": "0b4bc1533f0b8291346784fc0b20c017ad5ff7c1f813de0204ce17599d81ce28",
+    "checkpoints/hcom1_text_r5c_v3_dyngate/hcom1_text_r5c_v3_dyngate.hcom1": "5d1137a0a3e4ed6a6ad1d6ec2fbd7e904b585e364ece326a7e5100c22baca293"
+  },
+  "seeds": {
+    "dev": 23003,
+    "blind": 23007
+  },
+  "sizes": {
+    "dev": 96,
+    "blind": 512
+  },
+  "train": 6144,
+  "excluded": 26602,
+  "compact": "d49ef5c09af45dcf1fbd02dd59e109c9519c12c2cfc9c1b96b7653055ee1ed18",
+  "probes": "223f91c10ebad9e3745d2d303968e7c8c528d3a1c00b970e0051dd2bbe1161b6",
+  "bytes": 147976,
+  "ranks": {
+    "A": 57,
+    "B": 52,
+    "C": 97,
+    "D": 153,
+    "Q": 45,
+    "linear": 97
+  },
+  "python": "3.14.4",
+  "numpy": "2.5.5"
+}
