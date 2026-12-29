@@ -1,0 +1,12 @@
+{
+  "repository": "quickagent-lab/quickagent",
+  "revision": "8a52c9e4dc13e09fc1d9eb8cb6489948438c6d77",
+  "reference_only": {
+    "scripts/hermitcrab_relations/r9_memory.py": "46611a46f212dcbfcf111514293826f5de3ee01819e3e300d744e9fc1500916b",
+    "scripts/hermitcrab_relations/r10_cases.py": "88d8e3853bea3ab70076870f9bc08fd1341fe286e0e2d2ac4a4977fb9a605cc9",
+    "scripts/hermitcrab_relations/r16_interest.py": "6528ee67441837dd0b6bd5bbd8e8ca0bdf558311923962f8aedd6c77cfc5ebf7",
+    "scripts/hermitcrab_relations/r11_teacher.py": "d9681e03cce57e0c8d9c66e0eb3d2f2cbea5863f5fc1ee769c6e3665dfe099dc",
+    "docs/hermitcrab-relations/HANDOFF.md": "7d6b8f3a5fc88792b6ab24da0ec9528321000dc38e615d7b389120ac4dc04b99",
+    "docs/hermitcrab-relations/r16/fit.json": "1f075f66fab0ff5607cc4e1e1059192c9e33f2a915cced71a2fb419cc5918e0e"
+  }
+}
