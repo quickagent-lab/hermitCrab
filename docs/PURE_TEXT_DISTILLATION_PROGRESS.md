@@ -1,5 +1,7 @@
 # HermitCrab 纯文本智能 RAG + 64D/8×8 算子推理层蒸馏进度与交接文档
 
+> **R17 隔离试验**：[报告、权重与复验](hermitcrab-relations/r17/README.md)。每板新增正确题 1.249 对结构组 1.042；补齐知识后解出 0.252 对 0.271。未接入生产模型。复验：`python3 -B scripts/hermitcrab_relations/r17_audit.py docs/hermitcrab-relations/r17`。
+
 > **更新时间**：2026-12-27  
 > **当前阶段**：纯文本智能 RAG 向量耳朵（`HCE1`）+ 真单房 `64D / 8×8` 算子大脑（`HCOM1`）已完成 **5 轮自动蒸馏飞轮（R1 → R5）**，全部通过纯 CPU Rust 位级一致性验收（`0-bit PASS`），**全程 ¥0 成本**（100% 使用内网 `201` 免费 `qwen4-35b-a3b` `<think>` 蒸馏，未动用任何公网付费 API，零企业代码外传）。  
 > **严格遵循**：[`AGENTS.md`](../AGENTS.md) 所有铁律（零写死同义/反义词桥、推理层零 Softmax / 零盲残差 / 零大 FFN、不覆盖正式权重、冻结盲测零泄露）。

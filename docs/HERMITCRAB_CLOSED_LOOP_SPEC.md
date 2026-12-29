@@ -1,5 +1,7 @@
 # HermitCrab（寄居蟹）核心闭环架构规格与堵点核对文档
 
+> **R17 隔离试验**：[报告、权重与复验](hermitcrab-relations/r17/README.md)。每板新增正确题 1.249 对结构组 1.042；补齐知识后解出 0.252 对 0.271。未接入生产模型。复验：`python3 -B scripts/hermitcrab_relations/r17_audit.py docs/hermitcrab-relations/r17`。
+
 > **唯一事实来源（Living Source of Truth）**  
 > 本文件与根目录 [`AGENTS.md`](../AGENTS.md) 共同构成仓库级强制约束。  
 > **任何 AI 助手或开发者在定位问题、修改推理/训练/记忆代码或设计新实验前，必须先核对本文档，明确当前异常究竟是「思路假设本身有误」还是「代码实现违背本文档造成的管道堵点」；每次修复或新发现堵点后，必须同步补全第 4、5 节。**
