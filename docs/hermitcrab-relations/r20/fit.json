@@ -1,0 +1,37 @@
+{
+  "fingerprint": [
+    3,
+    "1693994780901826689",
+    "5793008320054359447"
+  ],
+  "hashes": {
+    "checkpoints/hippo1_clause_256d_v7/hippo1_clause_256d_v7.hce1": "ee01bfeff07f286f1526faefc6ccb7d6237499ba0d3d110e9025bf64de787443",
+    "checkpoints/hcom1_text_r5c_v3_dyngate/hcom1_text_r5c_v3_dyngate.hcom1": "5d1137a0a3e4ed6a6ad1d6ec2fbd7e904b585e364ece326a7e5100c22baca293",
+    "docs/hermitcrab-relations/r20/PROTOCOL.md": "4ea3e0fdbda2ddad0d70ab8070a7651408a114f1a873c21cd89c74abd847a426",
+    "hermitcrab_rs/Cargo.lock": "f797c614d180dba806be1ae01e29f3dcc627176f1431c7988d818d658549f983",
+    "hermitcrab_rs/src/hcom1_operator.rs": "cf15af614ceadd20f992610b38f6e37db0d8816f9b7db8f300eee1d4bbf3fc7a",
+    "hermitcrab_rs/src/hippocampus_v2/clause_hippo_256.rs": "940f3e19f0947081cc930e6aa86e43b44b2e6f480ea02891b364e34b6d2ada5a",
+    "hermitcrab_rs/src/bin/r20_probe.rs": "00a117232d8b7d6cff23d454c359570e04b5db6851ea905e8e0c946aad718e72",
+    "hermitcrab_rs/src/reasoning_layer.rs": "60f62952346e86709d8c8589d5b4c9e6616b42d4f6057a08bf85b3ebd4f28dda",
+    "scripts/hermitcrab_relations/r17_lab.py": "da723f1c58d447ba9799521dd995921ae331bca5ff28ff2151f389091495bdc9",
+    "scripts/hermitcrab_relations/r17_run.py": "9e67f369ba024082d3403ed72cc751d64d9aac9bb40e696f69cba7e9c9eb22eb",
+    "scripts/hermitcrab_relations/r19_policy.py": "9bab65fe9be3a15b2c5a3b204d27c50576db02b216cbba6ef49595e710ad843a",
+    "scripts/hermitcrab_relations/r20_lab.py": "6caacf610674207b275bf94ba07002d92a5ff4c41700cd52c2a1e1bd7528e7db",
+    "scripts/hermitcrab_relations/r20_run.py": "711683755df59346fe00837de5f3a67eb763826492eadff49c33521f780793be",
+    "scripts/hermitcrab_relations/r20_audit.py": "504440c62fa1de1c831c5951c57363adf7c4a8f23adad50f775815bb28277bb5",
+    "scripts/hermitcrab_relations/test_r20.py": "248089ab16bd1245ada752692c626cc2abb5e62e059731d199c5a03ea3a72d9c"
+  },
+  "seeds": {
+    "train": 20001,
+    "dev": 20007,
+    "blind": 20013
+  },
+  "sizes": {
+    "train": 512,
+    "dev": 12,
+    "blind": 96
+  },
+  "python": "3.14.4",
+  "numpy": "2.5.5",
+  "weights": "0b4bc1533f0b8291346784fc0b20c017ad5ff7c1f813de0204ce17599d81ce28"
+}

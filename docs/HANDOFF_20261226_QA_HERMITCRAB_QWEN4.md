@@ -1,5 +1,7 @@
 # 交接记录 · QuickAgent 进程内 `qa-hermitcrab` + `201 Qwen4` 自问自答闭环
 
+> **R20 感知诊断**：[结果与复验](hermitcrab-relations/r20/README.md)。结构编码单项还原 80.92%，八选一缺口 Top-1 13.15%，未证实优于数字串；未部署。构建 r20_probe 后执行 `python3 -B scripts/hermitcrab_relations/r20_audit.py docs/hermitcrab-relations/r20`。
+
 > **R19 冻结主脑试验**：[报告与复验](hermitcrab-relations/r19/README.md)。HCE1 v7 + HCOM1 text v3 同题补齐后解出 0.65885，R18 joint 为 0.66178。未达到迁移判据，正式权重不变。构建 r19_frozen 后运行 `python3 -B scripts/hermitcrab_relations/r19_audit.py docs/hermitcrab-relations/r19`。
 
 > **R18 隔离调度试验**：[结果与复验](hermitcrab-relations/r18/README.md)。同板补齐后解出 0.271 → 0.666，三个种子全选固定预留；不代表 HCOM1 v3 升级。复验：`python3 -B scripts/hermitcrab_relations/r18_audit.py docs/hermitcrab-relations/r18`。
