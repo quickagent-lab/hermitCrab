@@ -1,0 +1,26 @@
+{
+  "hashes": {
+    "scripts/hermitcrab_relations/r21_lab.py": "52be19b741b266af9f8e4be7b1380e9c99ce563889d4318b2e36267174ce5d74",
+    "scripts/hermitcrab_relations/r21_run.py": "fe40fb92357940eb8b57845e58e18950ee456c21c8d1168ca3d33b0679058c2b",
+    "scripts/hermitcrab_relations/r21_audit.py": "112dcf321bffb2728e605f8d8dd8381b35c3f54a3cce424e72e68cdfdb34f8ad",
+    "scripts/hermitcrab_relations/test_r21.py": "397d1bafa606cf48c0b2657f208720ce88cb226ae067d75ef44bb8589a2d0547",
+    "hermitcrab_rs/src/bin/r21_ladder.rs": "4c7540e7196e84cbd28c99076249dd6fad603b11a5556d3a094ef8f3403c71ae",
+    "docs/hermitcrab-relations/r21/PROTOCOL.md": "a3eba7d212574fd25f909e5792464d300193dd5458daf9f0c132e28370d6ac6a",
+    "docs/hermitcrab-relations/r20/weights.npz": "0b4bc1533f0b8291346784fc0b20c017ad5ff7c1f813de0204ce17599d81ce28"
+  },
+  "seeds": {
+    "dev": 21007,
+    "blind": 21013
+  },
+  "sizes": {
+    "dev": 8,
+    "blind": 64
+  },
+  "python": "3.14.4",
+  "numpy": "2.5.5",
+  "fingerprint": [
+    3,
+    "1693994780901826689",
+    "5793008320054359447"
+  ]
+}
