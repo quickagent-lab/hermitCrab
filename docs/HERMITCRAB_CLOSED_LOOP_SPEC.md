@@ -1,5 +1,7 @@
 # HermitCrab（寄居蟹）核心闭环架构规格与堵点核对文档
 
+> **R19 冻结主脑试验**：[报告与复验](hermitcrab-relations/r19/README.md)。HCE1 v7 + HCOM1 text v3 同题补齐后解出 0.65885，R18 joint 为 0.66178。未达到迁移判据，正式权重不变。构建 r19_frozen 后运行 `python3 -B scripts/hermitcrab_relations/r19_audit.py docs/hermitcrab-relations/r19`。
+
 > **R18 隔离调度试验**：[结果与复验](hermitcrab-relations/r18/README.md)。同板补齐后解出 0.271 → 0.666，三个种子全选固定预留；不代表 HCOM1 v3 升级。复验：`python3 -B scripts/hermitcrab_relations/r18_audit.py docs/hermitcrab-relations/r18`。
 
 > **R17 隔离试验**：[报告、权重与复验](hermitcrab-relations/r17/README.md)。每板新增正确题 1.249 对结构组 1.042；补齐知识后解出 0.252 对 0.271。未接入生产模型。复验：`python3 -B scripts/hermitcrab_relations/r17_audit.py docs/hermitcrab-relations/r17`。
