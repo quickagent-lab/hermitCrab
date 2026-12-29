@@ -1,0 +1,354 @@
+{
+  "plain": {
+    "base": {
+      "count": 4,
+      "distinct": 2,
+      "rows": [
+        {
+          "delay": 26,
+          "score": 15.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.3022876977920532,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1337,
+          "digest": "6ee9880338966e33f2454cc81c89ca7d39c1d98910be468a661b320596aa296e"
+        },
+        {
+          "delay": 49,
+          "score": 15.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.29754942655563354,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1337,
+          "digest": "3956bcf4f063f04ba0bd216cd5c5b5e5d7316784a1f2170dba96523825fc9eaa"
+        },
+        {
+          "delay": 82,
+          "score": 15.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.3022876977920532,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1337,
+          "digest": "6ee9880338966e33f2454cc81c89ca7d39c1d98910be468a661b320596aa296e"
+        },
+        {
+          "delay": 131,
+          "score": 15.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.2951802909374237,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1337,
+          "digest": "3956bcf4f063f04ba0bd216cd5c5b5e5d7316784a1f2170dba96523825fc9eaa"
+        }
+      ],
+      "score": 15.0,
+      "hurt": 11.0,
+      "lives": 1.0,
+      "stall": 0.2993262782692909
+    },
+    "normal": {
+      "count": 4,
+      "distinct": 2,
+      "rows": [
+        {
+          "delay": 26,
+          "score": 30.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.18727783858776093,
+          "scene": 3,
+          "frames": 13504,
+          "steps": 1479,
+          "digest": "feb1d2f670a5426972917acf7bd66dbd2a02f8338d43aaa1e05c4abac5ca1e59"
+        },
+        {
+          "delay": 49,
+          "score": 30.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.19320201873779297,
+          "scene": 3,
+          "frames": 13504,
+          "steps": 1479,
+          "digest": "feb1d2f670a5426972917acf7bd66dbd2a02f8338d43aaa1e05c4abac5ca1e59"
+        },
+        {
+          "delay": 82,
+          "score": 30.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.18727783858776093,
+          "scene": 3,
+          "frames": 13504,
+          "steps": 1479,
+          "digest": "feb1d2f670a5426972917acf7bd66dbd2a02f8338d43aaa1e05c4abac5ca1e59"
+        },
+        {
+          "delay": 131,
+          "score": 30.0,
+          "hurt": 12.0,
+          "lives": 1.0,
+          "stall": 0.17819581925868988,
+          "scene": 3,
+          "frames": 13502,
+          "steps": 1488,
+          "digest": "da704e9f2cf5bbd5fd5d2ea2e4c4e5eba79d30745f28ee7924a6bb8cba23dc4c"
+        }
+      ],
+      "score": 30.0,
+      "hurt": 11.25,
+      "lives": 1.0,
+      "stall": 0.18648837879300117
+    },
+    "paired": {
+      "score": {
+        "positive": 4,
+        "negative": 0,
+        "tie": 0
+      },
+      "hurt": {
+        "positive": 1,
+        "negative": 0,
+        "tie": 3
+      },
+      "lives": {
+        "positive": 0,
+        "negative": 0,
+        "tie": 4
+      },
+      "stall": {
+        "positive": 0,
+        "negative": 4,
+        "tie": 0
+      }
+    }
+  },
+  "timing": {
+    "base": {
+      "count": 8,
+      "distinct": 8,
+      "rows": [
+        {
+          "delay": 153,
+          "score": 21.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.5738615393638611,
+          "scene": 3,
+          "frames": 13505,
+          "steps": 1132,
+          "digest": "de161db76135dd6b035baec4f24212b63a9c61cddbd2e6a343a2fbacd55c7300"
+        },
+        {
+          "delay": 171,
+          "score": 33.0,
+          "hurt": 9.0,
+          "lives": 1.0,
+          "stall": 0.21414814889431,
+          "scene": 3,
+          "frames": 13500,
+          "steps": 1179,
+          "digest": "bce06233aa22a5f214ede527ea493eb4a488563f1aad0fbf1092ff34aaeaf4af"
+        },
+        {
+          "delay": 189,
+          "score": 4.0,
+          "hurt": 0.0,
+          "lives": 0.0,
+          "stall": 0.9343400597572327,
+          "scene": 0,
+          "frames": 13509,
+          "steps": 1412,
+          "digest": "45bcbc076f54db6ba5c1ca37635702f90053cc6c816e96c02d354e261370a8ad"
+        },
+        {
+          "delay": 207,
+          "score": 22.0,
+          "hurt": 12.0,
+          "lives": 1.0,
+          "stall": 0.3747500777244568,
+          "scene": 3,
+          "frames": 13505,
+          "steps": 1227,
+          "digest": "e0840d7054904a292fc24405cad19427efb3779a5fccbe32945ec5ba2c25014d"
+        },
+        {
+          "delay": 225,
+          "score": 20.0,
+          "hurt": 12.0,
+          "lives": 1.0,
+          "stall": 0.3300999701023102,
+          "scene": 3,
+          "frames": 13505,
+          "steps": 1207,
+          "digest": "0fbfa1c830e8de70537818c8ddaff26e91d88fb0db16b19734ff5cc583436bd2"
+        },
+        {
+          "delay": 243,
+          "score": 16.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.5038495659828186,
+          "scene": 3,
+          "frames": 13508,
+          "steps": 1113,
+          "digest": "8c5eb25e0ba0072638ad19fb571775c3fd2234988f8c3b5f59fd550d3499a485"
+        },
+        {
+          "delay": 261,
+          "score": 21.0,
+          "hurt": 11.0,
+          "lives": 1.0,
+          "stall": 0.3882431387901306,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1102,
+          "digest": "21f445bc02c67652641dcb3019ddde21fc4f2fab13fec22ec9d7b817b159f71c"
+        },
+        {
+          "delay": 279,
+          "score": 21.0,
+          "hurt": 10.0,
+          "lives": 1.0,
+          "stall": 0.3032277226448059,
+          "scene": 2,
+          "frames": 13508,
+          "steps": 1180,
+          "digest": "aea3830ddc33669aec77def198ff19387d5864189ea0bceaa843cf67bf9d8135"
+        }
+      ],
+      "score": 19.75,
+      "hurt": 9.5,
+      "lives": 0.875,
+      "stall": 0.45281502790749073
+    },
+    "normal": {
+      "count": 8,
+      "distinct": 8,
+      "rows": [
+        {
+          "delay": 153,
+          "score": 26.0,
+          "hurt": 12.0,
+          "lives": 1.0,
+          "stall": 0.13826556503772736,
+          "scene": 3,
+          "frames": 13503,
+          "steps": 1217,
+          "digest": "3fe1fe41ec87bd387c3663687827056fe4cdc22b62c5e3bcfee6fa82c98e20e0"
+        },
+        {
+          "delay": 171,
+          "score": 36.0,
+          "hurt": 6.0,
+          "lives": 0.0,
+          "stall": 0.29555556178092957,
+          "scene": 3,
+          "frames": 13500,
+          "steps": 1145,
+          "digest": "537034df420cc02c0c82dea718ceef3c6c4d2a8e54941d63ff026485b73fb342"
+        },
+        {
+          "delay": 189,
+          "score": 28.0,
+          "hurt": 2.0,
+          "lives": 0.0,
+          "stall": 0.5580482482910156,
+          "scene": 3,
+          "frames": 13506,
+          "steps": 1263,
+          "digest": "f4665eecda47419e8943d1320a7df5acf386957f28800aa89efa3127dcd8af6b"
+        },
+        {
+          "delay": 207,
+          "score": 14.0,
+          "hurt": 6.0,
+          "lives": 0.0,
+          "stall": 0.6238803863525391,
+          "scene": 2,
+          "frames": 13509,
+          "steps": 1100,
+          "digest": "2bfae4c89d307c646c0b5dde188273c180e9c88e278040606f66a8272b5d0a74"
+        },
+        {
+          "delay": 225,
+          "score": 15.0,
+          "hurt": 12.0,
+          "lives": 1.0,
+          "stall": 0.37109431624412537,
+          "scene": 3,
+          "frames": 13506,
+          "steps": 1273,
+          "digest": "55700e88b42ac408b2d7db001b07301d452ae718f0d66437c4e1fca2ab8961dc"
+        },
+        {
+          "delay": 243,
+          "score": 22.0,
+          "hurt": 6.0,
+          "lives": 0.0,
+          "stall": 0.47918519377708435,
+          "scene": 3,
+          "frames": 13500,
+          "steps": 1196,
+          "digest": "5a11aa5cc09ff63098695c4c9f4230bce00407471dcd9bb19dae5d95458bedfd"
+        },
+        {
+          "delay": 261,
+          "score": 25.0,
+          "hurt": 6.0,
+          "lives": 0.0,
+          "stall": 0.4545319974422455,
+          "scene": 3,
+          "frames": 13504,
+          "steps": 1276,
+          "digest": "3f86acfbb0923de9650ef0000f6f55d08473319051662bce01e3d130a0985c01"
+        },
+        {
+          "delay": 279,
+          "score": 25.0,
+          "hurt": 13.0,
+          "lives": 1.0,
+          "stall": 0.16998593509197235,
+          "scene": 3,
+          "frames": 13507,
+          "steps": 1215,
+          "digest": "350da577bcfcf28851a1e47150cc7a6dc3724514551eecab5f5ab305f6b967ce"
+        }
+      ],
+      "score": 23.875,
+      "hurt": 7.875,
+      "lives": 0.375,
+      "stall": 0.3863184005022049
+    },
+    "paired": {
+      "score": {
+        "positive": 6,
+        "negative": 2,
+        "tie": 0
+      },
+      "hurt": {
+        "positive": 3,
+        "negative": 4,
+        "tie": 1
+      },
+      "lives": {
+        "positive": 0,
+        "negative": 4,
+        "tie": 4
+      },
+      "stall": {
+        "positive": 4,
+        "negative": 4,
+        "tie": 0
+      }
+    }
+  }
+}

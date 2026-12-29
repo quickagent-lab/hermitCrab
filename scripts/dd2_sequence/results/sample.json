@@ -1,0 +1,362 @@
+[
+  {
+    "key": "train_0",
+    "steps": 760,
+    "frames": 9004,
+    "score_changes": 20,
+    "hp_changes": 2,
+    "life_changes": 1,
+    "seed": 819221
+  },
+  {
+    "key": "train_1",
+    "steps": 752,
+    "frames": 9004,
+    "score_changes": 28,
+    "hp_changes": 4,
+    "life_changes": 1,
+    "seed": 819552
+  },
+  {
+    "key": "train_2",
+    "steps": 867,
+    "frames": 9007,
+    "score_changes": 16,
+    "hp_changes": 1,
+    "life_changes": 0,
+    "seed": 819883
+  },
+  {
+    "key": "train_3",
+    "steps": 809,
+    "frames": 9004,
+    "score_changes": 26,
+    "hp_changes": 2,
+    "life_changes": 0,
+    "seed": 820214
+  },
+  {
+    "key": "train_4",
+    "steps": 764,
+    "frames": 9017,
+    "score_changes": 21,
+    "hp_changes": 6,
+    "life_changes": 0,
+    "seed": 820545
+  },
+  {
+    "key": "train_5",
+    "steps": 784,
+    "frames": 9002,
+    "score_changes": 26,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 820876
+  },
+  {
+    "key": "train_6",
+    "steps": 770,
+    "frames": 9013,
+    "score_changes": 24,
+    "hp_changes": 4,
+    "life_changes": 1,
+    "seed": 821207
+  },
+  {
+    "key": "train_7",
+    "steps": 850,
+    "frames": 9004,
+    "score_changes": 20,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 821538
+  },
+  {
+    "key": "train_8",
+    "steps": 719,
+    "frames": 9004,
+    "score_changes": 21,
+    "hp_changes": 2,
+    "life_changes": 1,
+    "seed": 821869
+  },
+  {
+    "key": "train_9",
+    "steps": 808,
+    "frames": 9003,
+    "score_changes": 22,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 822200
+  },
+  {
+    "key": "train_10",
+    "steps": 747,
+    "frames": 9003,
+    "score_changes": 12,
+    "hp_changes": 3,
+    "life_changes": 0,
+    "seed": 822531
+  },
+  {
+    "key": "train_11",
+    "steps": 743,
+    "frames": 9005,
+    "score_changes": 12,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 822862
+  },
+  {
+    "key": "train_12",
+    "steps": 764,
+    "frames": 9004,
+    "score_changes": 18,
+    "hp_changes": 2,
+    "life_changes": 0,
+    "seed": 823193
+  },
+  {
+    "key": "train_13",
+    "steps": 792,
+    "frames": 9011,
+    "score_changes": 32,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 823524
+  },
+  {
+    "key": "train_14",
+    "steps": 807,
+    "frames": 9009,
+    "score_changes": 22,
+    "hp_changes": 6,
+    "life_changes": 1,
+    "seed": 823855
+  },
+  {
+    "key": "train_15",
+    "steps": 743,
+    "frames": 9017,
+    "score_changes": 18,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 824186
+  },
+  {
+    "key": "train_16",
+    "steps": 819,
+    "frames": 9039,
+    "score_changes": 32,
+    "hp_changes": 3,
+    "life_changes": 1,
+    "seed": 824517
+  },
+  {
+    "key": "train_17",
+    "steps": 740,
+    "frames": 9000,
+    "score_changes": 22,
+    "hp_changes": 6,
+    "life_changes": 0,
+    "seed": 824848
+  },
+  {
+    "key": "train_18",
+    "steps": 788,
+    "frames": 9000,
+    "score_changes": 30,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 825179
+  },
+  {
+    "key": "train_19",
+    "steps": 758,
+    "frames": 9007,
+    "score_changes": 27,
+    "hp_changes": 5,
+    "life_changes": 1,
+    "seed": 825510
+  },
+  {
+    "key": "train_20",
+    "steps": 782,
+    "frames": 9046,
+    "score_changes": 29,
+    "hp_changes": 6,
+    "life_changes": 1,
+    "seed": 825841
+  },
+  {
+    "key": "train_21",
+    "steps": 691,
+    "frames": 9009,
+    "score_changes": 19,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 826172
+  },
+  {
+    "key": "train_22",
+    "steps": 759,
+    "frames": 9002,
+    "score_changes": 19,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 826503
+  },
+  {
+    "key": "train_23",
+    "steps": 725,
+    "frames": 9002,
+    "score_changes": 24,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 826834
+  },
+  {
+    "key": "train_24",
+    "steps": 768,
+    "frames": 9030,
+    "score_changes": 24,
+    "hp_changes": 3,
+    "life_changes": 0,
+    "seed": 827165
+  },
+  {
+    "key": "train_25",
+    "steps": 757,
+    "frames": 9019,
+    "score_changes": 21,
+    "hp_changes": 4,
+    "life_changes": 1,
+    "seed": 827496
+  },
+  {
+    "key": "train_26",
+    "steps": 837,
+    "frames": 9014,
+    "score_changes": 17,
+    "hp_changes": 1,
+    "life_changes": 1,
+    "seed": 827827
+  },
+  {
+    "key": "train_27",
+    "steps": 802,
+    "frames": 9005,
+    "score_changes": 27,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 828158
+  },
+  {
+    "key": "train_28",
+    "steps": 765,
+    "frames": 9000,
+    "score_changes": 26,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 828489
+  },
+  {
+    "key": "train_29",
+    "steps": 688,
+    "frames": 9000,
+    "score_changes": 21,
+    "hp_changes": 3,
+    "life_changes": 0,
+    "seed": 828820
+  },
+  {
+    "key": "train_30",
+    "steps": 790,
+    "frames": 9009,
+    "score_changes": 26,
+    "hp_changes": 5,
+    "life_changes": 1,
+    "seed": 829151
+  },
+  {
+    "key": "train_31",
+    "steps": 773,
+    "frames": 9002,
+    "score_changes": 19,
+    "hp_changes": 3,
+    "life_changes": 0,
+    "seed": 829482
+  },
+  {
+    "key": "held_32",
+    "steps": 796,
+    "frames": 9026,
+    "score_changes": 27,
+    "hp_changes": 5,
+    "life_changes": 1,
+    "seed": 829813
+  },
+  {
+    "key": "held_33",
+    "steps": 821,
+    "frames": 9003,
+    "score_changes": 18,
+    "hp_changes": 5,
+    "life_changes": 1,
+    "seed": 830144
+  },
+  {
+    "key": "held_34",
+    "steps": 898,
+    "frames": 9001,
+    "score_changes": 34,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 830475
+  },
+  {
+    "key": "held_35",
+    "steps": 758,
+    "frames": 9003,
+    "score_changes": 20,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 830806
+  },
+  {
+    "key": "held_36",
+    "steps": 803,
+    "frames": 9007,
+    "score_changes": 24,
+    "hp_changes": 4,
+    "life_changes": 0,
+    "seed": 831137
+  },
+  {
+    "key": "held_37",
+    "steps": 810,
+    "frames": 9007,
+    "score_changes": 15,
+    "hp_changes": 5,
+    "life_changes": 0,
+    "seed": 831468
+  },
+  {
+    "key": "held_38",
+    "steps": 718,
+    "frames": 9003,
+    "score_changes": 22,
+    "hp_changes": 1,
+    "life_changes": 0,
+    "seed": 831799
+  },
+  {
+    "key": "held_39",
+    "steps": 675,
+    "frames": 9029,
+    "score_changes": 17,
+    "hp_changes": 6,
+    "life_changes": 1,
+    "seed": 832130
+  }
+]

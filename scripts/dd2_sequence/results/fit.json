@@ -1,0 +1,82 @@
+{
+  "epochs": [
+    {
+      "epoch": 1,
+      "aug": false,
+      "steps": 24721,
+      "loss": [
+        0.3203405704664078,
+        0.14522695223866475,
+        1.4131074735973514e-05
+      ]
+    },
+    {
+      "epoch": 2,
+      "aug": true,
+      "steps": 24721,
+      "loss": [
+        0.3221561022174864,
+        0.4116651685019063,
+        4.128743098441531e-05
+      ]
+    },
+    {
+      "epoch": 3,
+      "aug": false,
+      "steps": 24721,
+      "loss": [
+        0.3119993656439706,
+        0.137973187296536,
+        6.724758206949037e-05
+      ]
+    },
+    {
+      "epoch": 4,
+      "aug": false,
+      "steps": 24721,
+      "loss": [
+        0.30203607066297006,
+        0.13604789657472985,
+        0.0001265526748489648
+      ]
+    },
+    {
+      "epoch": 5,
+      "aug": true,
+      "steps": 24721,
+      "loss": [
+        0.3182982093806811,
+        0.3822490506072582,
+        0.00019021725700074592
+      ]
+    },
+    {
+      "epoch": 6,
+      "aug": false,
+      "steps": 24721,
+      "loss": [
+        0.3038537974188057,
+        0.13317511809478885,
+        0.00022652847800275094
+      ]
+    }
+  ],
+  "changed": {
+    "vision.b5.norm": 128,
+    "vision.b5.conv.weight": 129024,
+    "vision.b5.conv.bias": 128,
+    "vision.tok_proj.weight": 8192,
+    "vision.tok_proj.bias": 64,
+    "act_in_proj.weight": 1024,
+    "act_in_proj.bias": 64,
+    "w_goal.weight": 4096,
+    "think_layer.op_wo": 4096,
+    "head_mv9.weight": 576,
+    "head_mv9.bias": 9,
+    "head_sk7.weight": 448,
+    "head_sk7.bias": 7
+  },
+  "parent": "3fcb71fef454a3e0c247090a47df06749669c0fc524e336239d35490ba342b90",
+  "weights": "0612b59db860fa051f9973e731980de7c02d687ebf2fa4c7ec4897582ac827d5",
+  "probe": "5a614406cf0873b0c01c88c27914889341d25415d41457f71f1ab69a459b0423"
+}
