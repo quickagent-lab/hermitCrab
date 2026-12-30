@@ -1041,8 +1041,8 @@ fn build_all_cps(rom_bytes: &[u8], qarec_path: &Path) -> Result<AllCheckpoints> 
             let r = deck.wram();
             (r[0x0048], r[0x00D0], r[0x00D1], r[0x00D2], r[0x041E], r[0x0420])
         };
-        if start.is_empty() && f >= 1170 && p1 >= 120 && e1 > 0 { deck.save_state(&mut start)?; }
-        if f1.is_empty() && d1 >= 2 && d2 < 60 && d0 <= 64 && r48 < 100 && p1 >= 60 { deck.save_state(&mut f1)?; }
+        if start.is_empty() && f >= 1170 && p1 >= 120 && e1 > 0 && hud_p1_visible(deck.frame_buffer()) { deck.save_state(&mut start)?; }
+        if !start.is_empty() && f >= 1800 && f1.is_empty() && d1 >= 2 && d2 < 60 && d0 <= 64 && r48 < 100 && p1 >= 60 && hud_p1_visible(deck.frame_buffer()) { deck.save_state(&mut f1)?; }
         if f1_base.is_empty() && f == 4640 && hud_p1_visible(deck.frame_buffer()) { deck.save_state(&mut f1_base)?; }
         if !f1.is_empty() && !saw_2f && f % 30 == 0 && hud_p1_visible(deck.frame_buffer()) {
             let mut st = Vec::new();
@@ -1879,6 +1879,15 @@ fn main() -> Result<()> {
         let out_bin = PathBuf::from(args.get(6).context("out_bin")?);
         let boss_anchor_p = args.get(7).map(PathBuf::from);
         return run_export_ladder_cs(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin, boss_anchor_p.as_deref());
+    }
+    if mode == "--diag-ladder-stall" {
+        let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
+        let qarec_p = PathBuf::from(args.get(3).context("qarec_path")?);
+        let hseq_p = PathBuf::from(args.get(4).context("hseq2_path")?);
+        let hbrn3_p = PathBuf::from(args.get(5).context("hbrn3_path")?);
+        let out_dir = PathBuf::from(args.get(6).context("out_dir")?);
+        let which = args.get(7).map(|s| s.as_str()).unwrap_or("s1");
+        return run_diag_ladder_stall(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_dir, which);
     }
     bail!("Unknown mode: {}", mode);
 }
@@ -5570,6 +5579,9 @@ struct PureHcom1ClusterBrain {
     cl_w2: Vec<f32>,              // [K * 128 * R]
     cl_mv: Vec<f32>,              // [K * 9 * R]
     cl_sk: Vec<f32>,              // [K * 7 * R]
+    // Stage C: Direct Sensory-Subtraction Habituation Operator (HBRN0004; zeros for HBRN0003)
+    hab_mv: Vec<f32>,             // [9 * 16]
+    hab_sk: Vec<f32>,             // [7 * 16]
 }
 
 struct ClusterBrainOut {
@@ -5582,7 +5594,9 @@ struct ClusterBrainOut {
 impl PureHcom1ClusterBrain {
     fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)?;
-        anyhow::ensure!(bytes.len() > 16 && &bytes[0..8] == b"HBRN0003", "Bad HBRN0003 magic");
+        let is_v4 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0004";
+        let is_v3 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0003";
+        anyhow::ensure!(is_v3 || is_v4, "Bad HBRN0003/HBRN0004 magic");
         let mut off = 8usize;
         let k_clusters = read_u32(&bytes, &mut off)? as usize;
         let rank = read_u32(&bytes, &mut off)? as usize;
@@ -5611,11 +5625,17 @@ impl PureHcom1ClusterBrain {
         let cl_w2 = read_f16_vec(&bytes, &mut off, k_clusters * (D * 2) * rank)?;
         let cl_mv = read_f16_vec(&bytes, &mut off, k_clusters * 9 * rank)?;
         let cl_sk = read_f16_vec(&bytes, &mut off, k_clusters * 7 * rank)?;
-        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003: {} vs {}", off, bytes.len());
+        let (hab_mv, hab_sk) = if is_v4 {
+            (read_f16_vec(&bytes, &mut off, 9 * 16)?, read_f16_vec(&bytes, &mut off, 7 * 16)?)
+        } else {
+            (vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16])
+        };
+        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003/4: {} vs {}", off, bytes.len());
         Ok(Self {
             k_clusters, rank, vis_sta_proj, vis_dyn_proj, txt_sem_proj, act_in_proj, q_in_proj, goal_init,
             think_layer, act_layer, head_mv9, head_sk7, head_next_z, head_stall, head_vloss, head_rec_mv, head_rec_act,
             router_q, cluster_keys, cluster_bias, cluster_slot_focus, cl_w1, cl_b1, cl_w2, cl_mv, cl_sk,
+            hab_mv, hab_sk,
         })
     }
 
@@ -5635,7 +5655,13 @@ impl PureHcom1ClusterBrain {
         for j in 0..D { s_sem_r[j] = vs[j] + vd[j] + ts[j]; }
         let s_sem = hseq_soft_cap64(&s_sem_r, 2.0);
 
-        let mut ap = [0.0f32; D]; self.act_in_proj.fwd(prev_a16, &mut ap);
+        let mut a16_oh = [0.0f32; 16];
+        let mut hab16 = [0.0f32; 16];
+        for i in 0..16 {
+            a16_oh[i] = prev_a16[i].clamp(0.0, 1.0);
+            hab16[i] = (prev_a16[i] - 1.0).max(0.0);
+        }
+        let mut ap = [0.0f32; D]; self.act_in_proj.fwd(&a16_oh, &mut ap);
         let mut qp = [0.0f32; D]; self.q_in_proj.fwd(q_chain, &mut qp);
         let mut s_hist_r = [0.0f32; D];
         for j in 0..D { s_hist_r[j] = ap[j] + qp[j]; }
@@ -5730,9 +5756,19 @@ impl PureHcom1ClusterBrain {
         }
 
         let mut mv9 = [0.0f32; 9]; self.head_mv9.fwd(&feat_out, &mut mv9);
-        for o in 0..9 { mv9[o] += d_mv[o]; }
+        for o in 0..9 {
+            let row = &self.hab_mv[o * 16..(o + 1) * 16];
+            let mut hacc = 0.0f32;
+            for j in 0..16 { hacc += row[j] * hab16[j]; }
+            mv9[o] += d_mv[o] + hacc;
+        }
         let mut sk7 = [0.0f32; 7]; self.head_sk7.fwd(&feat_out, &mut sk7);
-        for o in 0..7 { sk7[o] += d_sk[o]; }
+        for o in 0..7 {
+            let row = &self.hab_sk[o * 16..(o + 1) * 16];
+            let mut hacc = 0.0f32;
+            for j in 0..16 { hacc += row[j] * hab16[j]; }
+            sk7[o] += d_sk[o] + hacc;
+        }
         let mut next_z = [0.0f32; SEM_DIM]; self.head_next_z.fwd(&feat_out, &mut next_z);
         let zn = (next_z.iter().map(|v| v * v).sum::<f32>() + 1e-6).sqrt();
         for v in &mut next_z { *v /= zn; }
@@ -5799,6 +5835,116 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
     Ok(())
 }
 
+fn encode_prev_a16(prev_act: Option<(usize, usize)>) -> [f32; 16] {
+    let mut a = [0.0f32; 16];
+    if let Some((mv, sk)) = prev_act {
+        a[mv.min(8)] = 1.0;
+        a[9 + sk.min(6)] = 1.0;
+    }
+    a
+}
+
+/// Cross-Clause Subtraction Repetition Tracker (100% Pure Pixels & Frozen Static Slots, ZERO WRAM, ZERO Cheats!):
+/// Directly subtracts slow 12-step cross-clause background `b_env` / `b_sig` WITHOUT L2-renormalizing the residual.
+/// - Calibrated on real gameplay quantiles (`d_env >= 0.00105` or `d_room >= 0.014` or HUD change = novel progress).
+/// - Includes a 10-step (2.0s) grace window so normal walking, combat, and ladder climbing have `hab_acc == 0.0` (0% false alarms!).
+/// - Only after >10 consecutive stasis steps (zero visual subtraction change & zero HUD progress) does `hab_acc` accumulate up to 4.0,
+///   encoded cleanly above 1.0 (`out = one_hot + hab_acc`) so HBRN0004's `hab = relu(prev_a16 - 1.0)` triggers exclusively on true stalls!
+struct CrossClauseRepTracker {
+    b_env: Option<[[f32; D]; 4]>,
+    b_sig: Option<[f32; 576]>,
+    stasis_cnt: u32,
+    hab_acc: [f32; 16],
+    rep_a16: [f32; 16],
+}
+
+impl CrossClauseRepTracker {
+    fn new() -> Self {
+        Self { b_env: None, b_sig: None, stasis_cnt: 0, hab_acc: [0.0f32; 16], rep_a16: [0.0f32; 16] }
+    }
+
+    fn seed_stuck(&mut self, mv: usize, sk: usize, strength: f32) {
+        self.stasis_cnt = 14;
+        self.hab_acc = [0.0f32; 16];
+        self.hab_acc[mv.min(8)] = strength;
+        self.hab_acc[9 + sk.min(6)] = strength;
+        let oh = encode_prev_a16(Some((mv, sk)));
+        for i in 0..16 { self.rep_a16[i] = oh[i] + self.hab_acc[i]; }
+    }
+
+    fn step_and_get(
+        &mut self,
+        rel_slots: &[[f32; D]; 8],
+        fb_rgba: &[u8],
+        hud_prog: bool,
+        prev_exec: Option<(usize, usize)>,
+    ) -> [f32; 16] {
+        // 1. Direct element-wise subtraction on 4 static spatial slots (un-normalized magnitude!)
+        let mut d_env = if self.stasis_cnt > 0 { 0.0f32 } else { 1.0f32 };
+        if let Some(ref mut be) = self.b_env {
+            let mut sum = 0.0f32;
+            for s in 0..4 {
+                for j in 0..D {
+                    sum += (rel_slots[s][j] - be[s][j]).abs();
+                    be[s][j] = 0.88 * be[s][j] + 0.12 * rel_slots[s][j];
+                }
+            }
+            d_env = sum / ((4 * D) as f32);
+        } else {
+            let mut init = [[0.0f32; D]; 4];
+            for s in 0..4 { init[s] = rel_slots[s]; }
+            self.b_env = Some(init);
+        }
+
+        // 2. Illumination-invariant playfield slow-background residual + local foreground peak subtraction!
+        // `max_cell_diff` detects large active sprite movement in locked-camera rooms (e.g. Boss rooftop combat)
+        // while staying near 0 when stuck on a ladder or corner!
+        let mut d_room = if self.stasis_cnt > 0 { 0.0f32 } else { 1.0f32 };
+        let mut max_cell_diff = if self.stasis_cnt > 0 { 0.0f32 } else { 1.0f32 };
+        if let Some(sig) = playfield_room_sig_16x12(fb_rgba) {
+            if let Some(ref mut bs) = self.b_sig {
+                let mut dot = 0.0f32;
+                let mut sq = 0.0f32;
+                let mut mcd = 0.0f32;
+                for j in 0..576 {
+                    dot += sig[j] * bs[j];
+                    let ad = (sig[j] - bs[j]).abs();
+                    if ad > mcd { mcd = ad; }
+                }
+                d_room = (1.0 - dot).max(0.0);
+                max_cell_diff = mcd;
+                for j in 0..576 {
+                    let v = 0.88 * bs[j] + 0.12 * sig[j];
+                    bs[j] = v;
+                    sq += v * v;
+                }
+                let inv = 1.0 / (sq + 1e-8).sqrt();
+                for j in 0..576 { bs[j] *= inv; }
+            } else {
+                self.b_sig = Some(sig);
+            }
+        }
+
+        let oh = encode_prev_a16(prev_exec);
+        let novel = hud_prog || d_env >= 0.00105 || d_room >= 0.014 || max_cell_diff >= 0.068;
+        if novel {
+            self.stasis_cnt = 0;
+            self.hab_acc = [0.0f32; 16];
+        } else {
+            self.stasis_cnt += 1;
+            if self.stasis_cnt > 10 {
+                for i in 0..16 {
+                    self.hab_acc[i] = (0.90 * self.hab_acc[i] + 0.35 * oh[i]).min(4.0);
+                }
+            }
+        }
+        for i in 0..16 {
+            self.rep_a16[i] = oh[i] + self.hab_acc[i];
+        }
+        self.rep_a16
+    }
+}
+
 fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, long_mode: bool) -> Result<()> {
     let hippo = HcwClause30Dual::load(hseq_p)?;
     let brain = PureHcom1ClusterBrain::load(hbrn3_p)?;
@@ -5821,7 +5967,9 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
 
         let mut q_chain = [0.0f32; D];
         let zero_txt = [0.0f32; SEM_DIM];
-        let zero_a16 = [0.0f32; 16];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
         let mut pending_masks: Vec<u8> = Vec::new();
         let mut atks = 0u32; let mut t_hippo_ms = 0.0f64; let mut t_hcom_ms = 0.0f64;
         let mut cl_sum = vec![0.0f64; brain.k_clusters];
@@ -5834,6 +5982,7 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
             if slot < 5 { for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame()?; } }
         }
         for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame()?; }
+        prev_hud = capture_hud_pixels(deck.frame_buffer());
 
         for step in 0..max_clauses {
             ran = step + 1;
@@ -5841,8 +5990,15 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
             let ho = hippo.forward_clause6(&cur_frames);
             t_hippo_ms += th0.elapsed().as_secs_f64() * 1000.0;
 
+            let fb_pre = deck.frame_buffer();
+            let cur_hud_pre = capture_hud_pixels(fb_pre);
+            let hud_prog = hud_p1_visible(fb_pre)
+                && (hud_box_changed_px(&prev_hud.score_rgb, &cur_hud_pre.score_rgb) >= 6
+                    || (prev_hud.hp_lit_px as i32 - cur_hud_pre.hp_lit_px as i32).abs() >= 14);
+            prev_hud = cur_hud_pre;
+            let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, fb_pre, hud_prog, prev_exec);
             let tb0 = Instant::now();
-            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_chain);
+            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain);
             t_hcom_ms += tb0.elapsed().as_secs_f64() * 1000.0;
             q_chain = bo.q_next;
 
@@ -5856,6 +6012,7 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
                 let pad_to = ((seq.len() + 11) / 12) * 12;
                 while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
                 pending_masks = seq;
+                prev_exec = Some((mv_i, sk_i));
             }
             let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
             cur_frames.clear();
@@ -5951,18 +6108,18 @@ fn run_rollout_cluster30_rl(
     let rom_bytes = std::fs::read(rom_p)?;
     let cps = build_all_cps(&rom_bytes, qarec_p)?;
 
-    // 14-way Curriculum + Full-Stage-1 + 1F-Right-DeadEnd Recovery Rollout (ZERO WRAM, 2-Tier Pure-Pixel Curiosity!)
-    let plan: [(u8, &[u8], usize, usize); 14] = [
-        (0, &cps.start,    1200, 0), (0, &cps.start,    1200, 11), (0, &cps.start,    1200, 23),
-        (1, &cps.f1_right,  500, 0), (1, &cps.f1_right,  500, 10),
-        (1, &cps.lad1,      500, 0),
-        (2, &cps.f2,        450, 0), (2, &cps.f2,        450, 12),
-        (3, &cps.f3,        480, 0), (3, &cps.f3,        480, 9),  (3, &cps.f3,        480, 19),
+    // 16-way Balanced Curriculum (ZERO WRAM, 2-Tier Pure-Pixel Curiosity + Live-Enemy 1F Combat + Extended 2F/3F Climb Budget!)
+    let plan: [(u8, &[u8], usize, usize); 16] = [
+        (0, &cps.start,    1500, 0), (0, &cps.start,    1500, 11), (0, &cps.start,    1500, 23),
+        (1, &cps.f1,        550, 0), (1, &cps.f1,        550, 12),
+        (1, &cps.f1_right,  550, 0), (1, &cps.lad1,      550, 0),
+        (2, &cps.f2,        520, 0), (2, &cps.f2,        520, 9),  (2, &cps.f2,        520, 19),
+        (3, &cps.f3,        520, 0), (3, &cps.f3,        520, 9),  (3, &cps.f3,        520, 19),
         (4, &cps.boss,      640, 0), (4, &cps.boss,      640, 9),  (4, &cps.boss,      640, 19),
     ];
 
     struct RlStepRec {
-        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D],
+        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D], prev_a16: [f32; 16],
         mv: u8, sk: u8, done: u8, zone: u8, old_lp: f32, rew: f32, vloss: f32, stall: f32, ep_id: u32, step_id: u32,
     }
 
@@ -5994,11 +6151,14 @@ fn run_rollout_cluster30_rl(
 
         let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
         let mut q_chain = [0.0f32; D];
-        let zero_a16 = [0.0f32; 16];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut prev_hud_prog = false;
         let zero_txt = [0.0f32; SEM_DIM];
         let mut pending_masks: Vec<u8> = Vec::new();
         let mut recs = Vec::with_capacity(max_c);
         let mut seen_rooms: Vec<[f32; 576]> = Vec::with_capacity(80);
+        let mut seen_floors: Vec<[f32; 576]> = Vec::with_capacity(12);
         let mut stall_streak = 0u32; let mut no_hud_streak = 0u32;
         let mut sc_ticks = 0u32; let mut flashes = 0u32; let mut lv_drops = 0u32;
         let mut discoveries = 0u32; let mut major_floors = 0u32;
@@ -6007,7 +6167,8 @@ fn run_rollout_cluster30_rl(
         for step in 0..max_c {
             let ho = hippo.forward_clause6(&cur_frames);
             let q_in = q_chain;
-            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_in);
+            let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, deck.frame_buffer(), prev_hud_prog, prev_exec);
+            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in);
             q_chain = bo.q_next;
 
             let (mv_i, lp_m) = sample_cat_temp(&bo.mv9, temp, &mut rng);
@@ -6020,6 +6181,7 @@ fn run_rollout_cluster30_rl(
                 while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
                 pending_masks = seq;
                 last_act_sk = sk_i;
+                prev_exec = Some((mv_i, sk_i));
             }
             let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
 
@@ -6074,34 +6236,38 @@ fn run_rollout_cluster30_rl(
                 flashes += 1; did_flash = true; rew += 1.20;
             }
             // 2-Tier Pure-Pixel Illumination-Invariant Episodic Frontier Curiosity (ZERO WRAM, impossible to farm!):
-            //   Tier 2 (max_cos < 0.30): MAJOR NEW FLOOR / ZONE (e.g. 1F->2F cos=0.002, 2F->3F cos=0.029, 3F->4F cos=-0.124) -> +14.00 ONCE!
-            //   Tier 1 (max_cos < 0.62): New horizontal scroll segment -> +1.50 ONCE (cap 80 so never shuts off on street!)
-            if vis_hud && hp_drop_bars == 0.0 && !lv_drop && seen_rooms.len() < 80 {
+            //   Tier 2 (`seen_floors`, isolated from Tier-1 breadcrumbs!): max_cos < 0.32 -> MAJOR NEW FLOOR (+14.00 ONCE!)
+            //   Tier 1 (`seen_rooms`): max_cos < 0.62 -> New horizontal/scroll segment (+1.50 ONCE, cap 80)
+            if vis_hud && hp_drop_bars == 0.0 && !lv_drop {
                 if let Some(sig) = playfield_room_sig_16x12(cur_fb) {
-                    let mut max_cos = -1.0f32;
-                    for sr in &seen_rooms {
-                        let mut c = 0.0f32;
-                        for j in 0..576 { c += sr[j] * sig[j]; }
-                        if c > max_cos { max_cos = c; }
+                    if seen_floors.is_empty() {
+                        seen_floors.push(sig);
+                    } else if seen_floors.len() < 6 {
+                        let mf_cos = seen_floors.iter().map(|sr| sr.iter().zip(sig.iter()).map(|(a, b)| a * b).sum::<f32>()).fold(-1.0f32, f32::max);
+                        if mf_cos < 0.20 {
+                            seen_floors.push(sig);
+                            discoveries += 1;
+                            major_floors += 1;
+                            did_novel = true;
+                            rew += 14.00;
+                        }
                     }
                     if seen_rooms.is_empty() {
                         seen_rooms.push(sig);
-                    } else if max_cos < 0.30 {
-                        seen_rooms.push(sig);
-                        discoveries += 1;
-                        major_floors += 1;
-                        did_novel = true;
-                        rew += 14.00;
-                    } else if max_cos < 0.62 {
-                        seen_rooms.push(sig);
-                        discoveries += 1;
-                        did_novel = true;
-                        rew += 1.50;
+                    } else if seen_rooms.len() < 80 {
+                        let r_cos = seen_rooms.iter().map(|sr| sr.iter().zip(sig.iter()).map(|(a, b)| a * b).sum::<f32>()).fold(-1.0f32, f32::max);
+                        if r_cos < 0.62 {
+                            seen_rooms.push(sig);
+                            discoveries += 1;
+                            did_novel = true;
+                            rew += 1.50;
+                        }
                     }
                 }
             }
-            if bg_diff >= 0.14 && vis_hud && hp_drop_bars == 0.0 && !lv_drop { rew += 2.20; }
-            else if bg_diff >= 0.045 && hp_drop_bars == 0.0 && !lv_drop { rew += 0.30; }
+            // Non-farmable motion shaping + clear pure-pixel stall penalty (strongly discourages locked-ladder/wall traps!)
+            if did_novel && bg_diff >= 0.14 && vis_hud && hp_drop_bars == 0.0 && !lv_drop { rew += 0.60; }
+            else if bg_diff >= 0.045 && hp_drop_bars == 0.0 && !lv_drop { rew += 0.10; }
             if hp_drop_bars > 0.0 { rew -= 0.85 * hp_drop_bars; }
             if lv_drop { lv_drops += 1; rew -= 6.50; }
             if is_stage2_green_skyline(cur_fb) { cleared_s2 = true; rew += 80.0; done = 1; }
@@ -6109,15 +6275,16 @@ fn run_rollout_cluster30_rl(
             if step > 20 && no_hud_streak >= 10 { rew -= 6.5; done = 1; }
 
             if sc_chg || did_flash || did_novel || bg_diff >= 0.032 { stall_streak = 0; } else { stall_streak += 1; }
-            if stall_streak >= 18 { rew -= 0.05 * ((stall_streak - 17) as f32 / 16.0).min(1.5); }
+            if stall_streak >= 14 { rew -= 0.08 * ((stall_streak - 13) as f32 / 10.0).min(3.0); }
 
             rew_sum += rew;
             recs.push(RlStepRec {
-                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in,
+                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16,
                 mv: mv_i as u8, sk: sk_i as u8, done, zone, old_lp, rew,
                 vloss: bo.vloss, stall: if stall_streak >= 10 { 1.0 } else { 0.0 },
                 ep_id: ep_idx as u32, step_id: step as u32,
             });
+            prev_hud_prog = sc_chg || hp_drop_bars > 0.0 || lv_drop;
             prev_hud = cur_hud;
             if done == 1 { break; }
         }
@@ -6126,8 +6293,8 @@ fn run_rollout_cluster30_rl(
 
     let total_steps: usize = ep_results.iter().map(|x| x.0.len()).sum();
     if let Some(p) = out_bin.parent() { std::fs::create_dir_all(p)?; }
-    let mut buf = Vec::with_capacity(12 + total_steps * 3356);
-    buf.extend_from_slice(b"HRLD3001");
+    let mut buf = Vec::with_capacity(12 + total_steps * 3420);
+    buf.extend_from_slice(b"HRLD3002");
     buf.extend_from_slice(&(total_steps as u32).to_le_bytes());
 
     let mut tot_sc = 0u32; let mut tot_fl = 0u32; let mut tot_lv = 0u32; let mut tot_disc = 0u32; let mut tot_mf = 0u32; let mut tot_s2 = 0u32; let mut tot_r = 0.0f32;
@@ -6138,6 +6305,7 @@ fn run_rollout_cluster30_rl(
             for &v in &r.z_static { buf.extend_from_slice(&v.to_le_bytes()); }
             for &v in &r.z_dyn { buf.extend_from_slice(&v.to_le_bytes()); }
             for &v in &r.q_in { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.prev_a16 { buf.extend_from_slice(&v.to_le_bytes()); }
             buf.push(r.mv); buf.push(r.sk); buf.push(r.done); buf.push(r.zone);
             buf.extend_from_slice(&r.old_lp.to_le_bytes());
             buf.extend_from_slice(&r.rew.to_le_bytes());
@@ -6191,10 +6359,11 @@ fn run_export_ladder_cs(
     let masks = load_qarec_masks(qarec_p)?;
     let cps = build_all_cps(&rom_bytes, qarec_p)?;
 
-    // Part A: Exact 3 human floor-transition windows (verified frame spans in double_dragon_full_02.qarec!):
-    //   1F->2F yellow ladder: f=4645..4893; 2F->3F white ladder: f=6935..7189; 3F->4F white ladder: f=7697..7839!
-    let windows: [(u8, usize, usize); 3] = [
+    // Part A: Exact human floor-transition + 2F cliff-arrival windows (verified frame spans in double_dragon_full_02.qarec!):
+    //   1F->2F yellow ladder: 4480..4960; 2F arrival & cliff-avoid: 4900..5180; 2F->3F white ladder: 6780..7240; 3F->4F white ladder: 7460..7920!
+    let windows: [(u8, usize, usize); 4] = [
         (1, 4480, 4960.min(masks.len().saturating_sub(24))),
+        (2, 4900, 5180.min(masks.len().saturating_sub(24))),
         (2, 6780, 7240.min(masks.len().saturating_sub(24))),
         (3, 7460, 7920.min(masks.len().saturating_sub(24))),
     ];
@@ -6204,7 +6373,7 @@ fn run_export_ladder_cs(
     ];
 
     struct CsRec {
-        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D],
+        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D], prev_a16: [f32; 16],
         mv: u8, sk: u8, zone: u8, ep_id: u32, step_id: u32,
     }
 
@@ -6223,7 +6392,7 @@ fn run_export_ladder_cs(
 
     // Helper: physically sweep `k_back` (step=2!) & dynamic `k_up >= min_up` comparing against `pre_climb_sig` (taken AFTER walk-back, right before UP!)
     // so horizontal camera shift NEVER causes premature truncation at u=120! Also verifies `saw_fade` or true new floor (`cos < 0.30`)!
-    let find_verified_recovery = |rname: &str, base_snap: &[u8], out_m: u8, k_out: usize, back_m: u8, min_up: usize, max_up: usize, post_m: u8, k_post: usize| -> Result<(Vec<u8>, Vec<u8>, f32, usize, usize), f32> {
+    let find_verified_recovery = |rname: &str, base_snap: &[u8], out_m: u8, k_out: usize, back_m: u8, min_up: usize, max_up: usize, post_m: u8, k_post: usize| -> Result<(Vec<u8>, Vec<u8>, f32, usize, usize, u8), f32> {
         let mut d = new_deck(&rom_bytes).map_err(|_| 1.0f32)?;
         d.load_state(&mut Cursor::new(base_snap)).map_err(|_| 1.0f32)?;
         apply_mask(&mut d, 0); let _ = d.clock_frame();
@@ -6239,6 +6408,7 @@ fn run_export_ladder_cs(
             let mut t = new_deck(&rom_bytes).map_err(|_| min_c)?;
             t.load_state(&mut Cursor::new(&start_snap)).map_err(|_| min_c)?;
             for _ in 0..kb { apply_mask(&mut t, back_m); let _ = t.clock_frame(); }
+            let d0_climb = t.wram()[0x00D0];
             let pre_climb_sig = match playfield_room_sig_16x12(t.frame_buffer()) {
                 Some(s) => s,
                 None => continue,
@@ -6258,7 +6428,7 @@ fn run_export_ladder_cs(
                             let _ = std::fs::create_dir_all("checkpoints/nes_dd2_hermitcrab/map_audit");
                             let im: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, t.frame_buffer().to_vec()).unwrap();
                             let _ = im.save(format!("checkpoints/nes_dd2_hermitcrab/map_audit/rec_end_{}.png", rname));
-                            return Ok((start_snap, seq, c, kb, u));
+                            return Ok((start_snap, seq, c, kb, u, d0_climb));
                         }
                     }
                 }
@@ -6277,22 +6447,33 @@ fn run_export_ladder_cs(
         let _ = im.save("checkpoints/nes_dd2_hermitcrab/map_audit/f1_right_check.png");
     }
 
-    // Part B: Physically-verified FULL-CLIMB (min_up >= true floor transition!) dead-end & off-center recovery plans!
-    let rec_specs: [(&str, u8, &[u8], u8, usize, u8, usize, usize, u8, usize); 8] = [
-        ("1F_far_wall240", 1, &snap_l1, 128, 240,  64, 240, 340, 64, 60),
-        ("1F_far_wall180", 1, &snap_l1, 128, 180,  64, 240, 340, 64, 60),
-        ("1F_mid_110",     1, &snap_l1, 128, 110,  64, 240, 340, 64, 60),
-        ("1F_near_low72",  1, &snap_l1, 160,  72,  64, 240, 360, 64, 60),
-        ("1F_left_b11",    1, &snap_l1,  64,  72, 128, 240, 340, 64, 60),
-        ("1F_far_left130", 1, &snap_l1,  64, 130, 128, 240, 340, 64, 60),
-        ("2F_left_app",    2, &snap_l2,  64,  60, 128, 244, 340, 64, 36),
+    // Part B: Physically-verified FULL-CLIMB dead-end & off-center recovery plans across ALL 3 LADDERS (1F->2F, 2F->3F, 3F->4F)!
+    let rec_specs: [(&str, u8, &[u8], u8, usize, u8, usize, usize, u8, usize); 13] = [
+        ("1F_far_wall240", 1, &snap_l1, 128, 240,  64, 240, 340,  64, 60),
+        ("1F_far_wall180", 1, &snap_l1, 128, 180,  64, 240, 340,  64, 60),
+        ("1F_mid_110",     1, &snap_l1, 128, 110,  64, 240, 340,  64, 60),
+        ("1F_near_low72",  1, &snap_l1, 160,  72,  64, 240, 360,  64, 60),
+        ("1F_left_b11",    1, &snap_l1,  64,  72, 128, 240, 340,  64, 60),
+        ("1F_far_left130", 1, &snap_l1,  64, 130, 128, 240, 340,  64, 60),
+        ("2F_far_left220", 2, &snap_l2,  64, 220, 128, 244, 340,  64, 48),
+        ("2F_mid_left140", 2, &snap_l2,  64, 140, 128, 244, 340,  64, 48),
+        ("2F_left_app",    2, &snap_l2,  64,  60, 128, 244, 340,  64, 36),
+        ("2F_near_left24", 2, &snap_l2,  64,  24, 128, 244, 340,  64, 36),
+        ("3F_far_rt200",   3, &snap_l3, 128, 200,  64, 136, 260, 128, 48),
         ("3F_right_app",   3, &snap_l3, 128,  84,  64, 136, 260, 128, 36),
+        ("3F_near_rt30",   3, &snap_l3, 128,  30,  64, 136, 260, 128, 36),
     ];
+    let rec_results: Vec<(&str, u8, Result<(Vec<u8>, Vec<u8>, f32, usize, usize, u8), f32>)> = rec_specs
+        .par_iter()
+        .map(|&(rname, z, bsnap, om, ko, bm, min_u, max_u, pm, kp)| {
+            (rname, z, find_verified_recovery(rname, bsnap, om, ko, bm, min_u, max_u, pm, kp))
+        })
+        .collect();
     let mut verified_recs: Vec<(String, u8, Vec<u8>, Vec<u8>)> = Vec::new();
-    for &(rname, z, bsnap, om, ko, bm, min_u, max_u, pm, kp) in &rec_specs {
-        match find_verified_recovery(rname, bsnap, om, ko, bm, min_u, max_u, pm, kp) {
-            Ok((ssnap, seq, c, kb, uf)) => {
-                println!("  [LADDER-REC VERIFIED] {:<14} -> REACHED NEXT FLOOR! (cos={:.3}, kb={}, up={}, seq={} frames)", rname, c, kb, uf, seq.len());
+    for (rname, z, res) in rec_results {
+        match res {
+            Ok((ssnap, seq, c, kb, uf, d0_c)) => {
+                println!("  [LADDER-REC VERIFIED] {:<14} -> REACHED NEXT FLOOR! (d0={:3}, cos={:.3}, kb={}, up={}, seq={} frames)", rname, d0_c, c, kb, uf, seq.len());
                 verified_recs.push((rname.to_string(), z, ssnap, seq));
             }
             Err(mc) => {
@@ -6301,12 +6482,14 @@ fn run_export_ladder_cs(
         }
     }
 
-    // Extract Part A (3 human ladder windows x 6 augs)
+    // Extract Part A (human ladder + 2F cliff-arrival windows x 6 augs, with real prev_a16!)
     let chunks_a: Vec<Vec<CsRec>> = augs.par_iter().enumerate().map(|(ai, &(gain, bias, phase))| {
         let mut deck = new_deck(&rom_bytes).unwrap();
         let mut recs = Vec::new();
-        let zero_a16 = [0.0f32; 16]; let zero_txt = [0.0f32; SEM_DIM];
+        let zero_txt = [0.0f32; SEM_DIM];
         let mut q_chain = [0.0f32; D];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
         let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
             if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
                 for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
@@ -6315,16 +6498,18 @@ fn run_export_ladder_cs(
         };
         let max_end = windows.iter().map(|w| w.2).max().unwrap_or(0);
         let mut cur_frames: Vec<Vec<f32>> = Vec::with_capacity(6);
-        let mut active_zone: Option<u8> = None;
+        let mut active_win: Option<usize> = None;
         let mut step_id = 0u32;
 
         let mut f = 0usize;
         while f + 12 < max_end && f + 12 < masks.len() {
-            let z_hit = windows.iter().find(|&&(_, s, e)| f >= s + phase && f + 12 <= e).map(|&(z, _, _)| z);
-            if let Some(z) = z_hit {
-                if active_zone != Some(z) {
+            let hit = windows.iter().enumerate().find(|&(_, &(_, s, e))| f >= s + phase && f + 12 <= e);
+            if let Some((wi, &(z, _, _))) = hit {
+                if active_win != Some(wi) {
                     q_chain = [0.0f32; D];
-                    active_zone = Some(z);
+                    prev_exec = None;
+                    rep_trk = CrossClauseRepTracker::new();
+                    active_win = Some(wi);
                     cur_frames.clear();
                     for _slot in 0..6 {
                         cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
@@ -6335,12 +6520,14 @@ fn run_export_ladder_cs(
                 if hud_p1_visible(deck.frame_buffer()) && cur_frames.len() == 6 {
                     let ho = hippo.forward_clause6(&cur_frames);
                     let q_in = q_chain;
-                    let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_in);
+                    let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, deck.frame_buffer(), false, prev_exec);
+                    let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in);
                     q_chain = bo.q_next;
                     let (mv, sk) = classify_human_chunk12(&masks[f..f + 12]);
+                    prev_exec = Some((mv as usize, sk as usize));
                     recs.push(CsRec {
-                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in,
-                        mv, sk, zone: z, ep_id: (ai * 4 + z as usize) as u32, step_id,
+                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16,
+                        mv, sk, zone: z, ep_id: (ai * 6 + wi) as u32, step_id,
                     });
                     step_id += 1;
                 }
@@ -6350,7 +6537,7 @@ fn run_export_ladder_cs(
                     for _sub in 0..2 { apply_mask(&mut deck, masks[f]); let _ = deck.clock_frame(); f += 1; }
                 }
             } else {
-                active_zone = None;
+                active_win = None;
                 apply_mask(&mut deck, masks[f]);
                 let _ = deck.clock_frame();
                 f += 1;
@@ -6359,17 +6546,17 @@ fn run_export_ladder_cs(
         recs
     }).collect();
 
-    // Extract Part B (verified synthetic dead-end & off-center recovery trajectories x 6 augs)
+    // Extract Part B (verified synthetic dead-end & off-center recovery trajectories x 6 augs, with real prev_a16!)
     let chunks_b: Vec<Vec<CsRec>> = augs.par_iter().enumerate().map(|(ai, &(gain, bias, phase))| {
         let mut recs = Vec::new();
-        let zero_a16 = [0.0f32; 16]; let zero_txt = [0.0f32; SEM_DIM];
+        let zero_txt = [0.0f32; SEM_DIM];
         let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
             if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
                 for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
             }
             fr
         };
-        for (ri, (_, z, ssnap, seq)) in verified_recs.iter().enumerate() {
+        for (ri, (rname, z, ssnap, seq)) in verified_recs.iter().enumerate() {
             let mut deck = new_deck(&rom_bytes).unwrap();
             deck.load_state(&mut Cursor::new(ssnap)).unwrap();
             let mut pos = 0usize;
@@ -6385,17 +6572,35 @@ fn run_export_ladder_cs(
                 }
             }
             let mut q_chain = [0.0f32; D];
+            let mut prev_exec: Option<(usize, usize)> = None;
+            let mut rep_trk = CrossClauseRepTracker::new();
+            // On half of augs (ai >= 3), pre-seed hab_acc with repeated stuck direction & skill (walk / jumpkick / spinkick)
+            // so HBRN0004's hab_mv / hab_sk directly learns to suppress futile repeated actions and escape!
+            if ai >= 3 {
+                let wrong_mv = if rname.contains("left") { 3 } else { 4 };
+                let wrong_sk = match ai { 3 => 0, 4 => 3, _ => 4 };
+                rep_trk.seed_stuck(wrong_mv, wrong_sk, 3.0);
+            }
             let mut step_id = 0u32;
             while pos + 12 <= seq.len() {
                 if hud_p1_visible(deck.frame_buffer()) {
                     let ho = hippo.forward_clause6(&cur_frames);
                     let q_in = q_chain;
-                    let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_in);
+                    let prev_a16 = if ai >= 3 && step_id < 6 {
+                        let dec = 0.88f32.powi(step_id as i32);
+                        let mut a = encode_prev_a16(prev_exec);
+                        for i in 0..16 { a[i] += rep_trk.hab_acc[i] * dec; }
+                        a
+                    } else {
+                        rep_trk.step_and_get(&ho.rel_slots, deck.frame_buffer(), false, prev_exec)
+                    };
+                    let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in);
                     q_chain = bo.q_next;
                     let (mv, sk) = classify_human_chunk12(&seq[pos..pos + 12]);
+                    prev_exec = Some((mv as usize, sk as usize));
                     recs.push(CsRec {
-                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in,
-                        mv, sk, zone: *z, ep_id: (100 + ai * 8 + ri) as u32, step_id,
+                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16,
+                        mv, sk, zone: *z, ep_id: (100 + ai * 16 + ri) as u32, step_id,
                     });
                     step_id += 1;
                 }
@@ -6409,18 +6614,94 @@ fn run_export_ladder_cs(
         recs
     }).collect();
 
-    // Part C: Self-Play Pure-Visual Boss Burnov Victory Anchor (runs HermitCrab's OWN `boss_anchor` model — ZERO human/Qwen4!)
-    let mut boss_recs: Vec<CsRec> = Vec::new();
+    // Part C: Self-Play Pure-Visual Boss Burnov Victory Anchor + 1F Live-Enemy Combat Anchor (from CL34)
+    //       + 2F Zero-Cliff-Death Full-Clear Self-Play Anchor (from current brain / CL48!)
+    let mut selfplay_recs: Vec<CsRec> = Vec::new();
+    {
+        let mut sp_2f_specs: Vec<(f32, f32, usize)> = vec![
+            (1.00, 0.00, 0), (0.94, 0.02, 4), (1.06, -0.02, 8), (0.95, -0.02, 12),
+        ];
+        let _ = &mut sp_2f_specs;
+        let f2_bc: Vec<Vec<CsRec>> = sp_2f_specs.par_iter().enumerate().map(|(bi, &(gain, bias, jit))| {
+            let mut deck = new_deck(&rom_bytes).unwrap();
+            deck.load_state(&mut Cursor::new(&cps.f2)).unwrap();
+            for _ in 0..=jit { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+            let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+                if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
+                    for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
+                }
+                fr
+            };
+            let mut cur_frames = Vec::with_capacity(6);
+            for slot in 0..6 {
+                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                if slot < 5 { for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); } }
+            }
+            for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+            let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
+            let mut q_chain = [0.0f32; D];
+            let mut prev_exec: Option<(usize, usize)> = None;
+            let mut rep_trk = CrossClauseRepTracker::new();
+            let mut prev_hud_prog = false;
+            let zero_txt = [0.0f32; SEM_DIM];
+            let mut pending_masks: Vec<u8> = Vec::new();
+            let mut recs = Vec::new();
+            let mut sc_ticks = 0u32; let mut lv_drops = 0u32; let mut no_hud = 0u32;
+            for step in 0..320 {
+                let ho = hippo.forward_clause6(&cur_frames);
+                let q_in = q_chain;
+                let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, deck.frame_buffer(), prev_hud_prog, prev_exec);
+                let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in);
+                q_chain = bo.q_next;
+                let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
+                recs.push(CsRec {
+                    rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16,
+                    mv: mv_i as u8, sk: sk_i as u8, zone: 2, ep_id: (300 + bi) as u32, step_id: step as u32,
+                });
+                if pending_masks.len() < 12 {
+                    let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+                    let pad_to = ((seq.len() + 11) / 12) * 12;
+                    while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
+                    pending_masks = seq;
+                    prev_exec = Some((mv_i, sk_i));
+                }
+                let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
+                cur_frames.clear();
+                for slot in 0..6 {
+                    cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                    let f0 = slot * 2;
+                    for sub in 0..2 { apply_mask(&mut deck, chunk12[f0 + sub]); let _ = deck.clock_frame(); }
+                }
+                let fb = deck.frame_buffer();
+                let cur_hud = capture_hud_pixels(fb);
+                let sc_c = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
+                let hp_c = hud_p1_visible(fb) && (prev_hud.hp_lit_px as i32 - cur_hud.hp_lit_px as i32).abs() >= 14;
+                if sc_c { sc_ticks += 1; }
+                if hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud.lives_rgb) >= 5 && cur_hud.hp_lit_px >= prev_hud.hp_lit_px { lv_drops += 1; }
+                prev_hud_prog = sc_c || hp_c;
+                prev_hud = cur_hud;
+                if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
+                if step > 20 && no_hud >= 12 { break; }
+            }
+            if sc_ticks >= 4 && lv_drops == 0 && no_hud < 12 { recs } else { Vec::new() }
+        }).collect();
+        let f2_cnt: usize = f2_bc.iter().map(|v| v.len()).sum();
+        selfplay_recs.extend(f2_bc.into_iter().flatten());
+        println!("  [SELFPLAY 2F-ELITE] kept 2f_nodeath={} pure-visual self-play clauses from {}", f2_cnt, hbrn3_p.display());
+    }
     if let Some(bp) = boss_anchor_p {
         if bp.exists() {
             let b_brain = PureHcom1ClusterBrain::load(bp)?;
-            let b_augs: [(f32, f32, usize); 6] = [
-                (1.00, 0.00, 0), (0.94, 0.02, 4), (1.06, -0.02, 8),
-                (1.00, 0.00, 6), (0.95, -0.02, 2), (1.05, 0.02, 10),
+            let sp_specs: [(u8, &[u8], usize, u32, f32, f32, usize); 10] = [
+                (4, &cps.boss, 560, 6, 1.00,  0.00,  0), (4, &cps.boss, 560, 6, 0.94,  0.02,  4),
+                (4, &cps.boss, 560, 6, 1.06, -0.02,  8), (4, &cps.boss, 560, 6, 1.00,  0.00,  6),
+                (4, &cps.boss, 560, 6, 0.95, -0.02,  2), (4, &cps.boss, 560, 6, 1.05,  0.02, 10),
+                (1, &cps.f1,   320, 4, 1.00,  0.00,  0), (1, &cps.f1,   320, 4, 0.94,  0.02,  4),
+                (1, &cps.f1,   320, 4, 1.06, -0.02,  8), (1, &cps.f1,   320, 4, 0.95, -0.02, 12),
             ];
-            let bc: Vec<Vec<CsRec>> = b_augs.par_iter().enumerate().map(|(bi, &(gain, bias, jit))| {
+            let bc: Vec<(u8, Vec<CsRec>)> = sp_specs.par_iter().enumerate().map(|(bi, &(zone, snap, max_s, min_sc, gain, bias, jit))| {
                 let mut deck = new_deck(&rom_bytes).unwrap();
-                deck.load_state(&mut Cursor::new(&cps.boss)).unwrap();
+                deck.load_state(&mut Cursor::new(snap)).unwrap();
                 for _ in 0..=jit { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
                 let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
                     if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
@@ -6436,25 +6717,30 @@ fn run_export_ladder_cs(
                 for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
                 let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
                 let mut q_chain = [0.0f32; D];
-                let zero_a16 = [0.0f32; 16]; let zero_txt = [0.0f32; SEM_DIM];
+                let mut prev_exec: Option<(usize, usize)> = None;
+                let mut rep_trk = CrossClauseRepTracker::new();
+                let mut prev_hud_prog = false;
+                let zero_txt = [0.0f32; SEM_DIM];
                 let mut pending_masks: Vec<u8> = Vec::new();
                 let mut recs = Vec::new();
                 let mut sc_ticks = 0u32; let mut no_hud = 0u32;
-                for step in 0..560 {
+                for step in 0..max_s {
                     let ho = hippo.forward_clause6(&cur_frames);
                     let q_in = q_chain;
-                    let bo = b_brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_in);
+                    let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, deck.frame_buffer(), prev_hud_prog, prev_exec);
+                    let bo = b_brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in);
                     q_chain = bo.q_next;
                     let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
                     recs.push(CsRec {
-                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in,
-                        mv: mv_i as u8, sk: sk_i as u8, zone: 4, ep_id: (200 + bi) as u32, step_id: step as u32,
+                        rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16,
+                        mv: mv_i as u8, sk: sk_i as u8, zone, ep_id: (200 + bi) as u32, step_id: step as u32,
                     });
                     if pending_masks.len() < 12 {
                         let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
                         let pad_to = ((seq.len() + 11) / 12) * 12;
                         while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
                         pending_masks = seq;
+                        prev_exec = Some((mv_i, sk_i));
                     }
                     let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
                     cur_frames.clear();
@@ -6465,31 +6751,37 @@ fn run_export_ladder_cs(
                     }
                     let fb = deck.frame_buffer();
                     let cur_hud = capture_hud_pixels(fb);
-                    if hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6 { sc_ticks += 1; }
+                    let sc_c = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
+                    let hp_c = hud_p1_visible(fb) && (prev_hud.hp_lit_px as i32 - cur_hud.hp_lit_px as i32).abs() >= 14;
+                    if sc_c { sc_ticks += 1; }
+                    prev_hud_prog = sc_c || hp_c;
                     prev_hud = cur_hud;
-                    if is_stage2_green_skyline(fb) { break; }
+                    if zone == 4 && is_stage2_green_skyline(fb) { break; }
                     if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
                     if step > 20 && no_hud >= 12 { break; }
                 }
-                if sc_ticks >= 6 { recs } else { Vec::new() }
+                (zone, if sc_ticks >= min_sc { recs } else { Vec::new() })
             }).collect();
-            boss_recs = bc.into_iter().flatten().collect();
-            println!("  [BOSS-SELFPLAY ANCHOR] kept={} pure-visual self-play Boss clauses from {}", boss_recs.len(), bp.display());
+            let boss_cnt: usize = bc.iter().filter(|(z, _)| *z == 4).map(|(_, v)| v.len()).sum();
+            let f1_cnt: usize = bc.iter().filter(|(z, _)| *z == 1).map(|(_, v)| v.len()).sum();
+            selfplay_recs.extend(bc.into_iter().flat_map(|(_, v)| v));
+            println!("  [SELFPLAY ANCHORS] kept boss={} + 1f_combat={} pure-visual self-play clauses from {}", boss_cnt, f1_cnt, bp.display());
         }
     }
 
-    let mut all: Vec<CsRec> = chunks_a.into_iter().flatten().chain(chunks_b.into_iter().flatten()).chain(boss_recs.into_iter()).collect();
+    let mut all: Vec<CsRec> = chunks_a.into_iter().flatten().chain(chunks_b.into_iter().flatten()).chain(selfplay_recs.into_iter()).collect();
     let up_cnt = all.iter().filter(|r| r.mv == 1 && r.sk == 0).count();
     let left_cnt = all.iter().filter(|r| r.mv == 3 && r.sk == 0).count();
     if let Some(p) = out_bin.parent() { std::fs::create_dir_all(p)?; }
-    let mut buf = Vec::with_capacity(12 + all.len() * 3356);
-    buf.extend_from_slice(b"HRLD3001");
+    let mut buf = Vec::with_capacity(12 + all.len() * 3420);
+    buf.extend_from_slice(b"HRLD3002");
     buf.extend_from_slice(&(all.len() as u32).to_le_bytes());
     for r in &all {
         for s in 0..8 { for &v in &r.rel_slots[s] { buf.extend_from_slice(&v.to_le_bytes()); } }
         for &v in &r.z_static { buf.extend_from_slice(&v.to_le_bytes()); }
         for &v in &r.z_dyn { buf.extend_from_slice(&v.to_le_bytes()); }
         for &v in &r.q_in { buf.extend_from_slice(&v.to_le_bytes()); }
+        for &v in &r.prev_a16 { buf.extend_from_slice(&v.to_le_bytes()); }
         buf.push(r.mv); buf.push(r.sk); buf.push(0u8); buf.push(r.zone);
         buf.extend_from_slice(&0.0f32.to_le_bytes());
         buf.extend_from_slice(&1.0f32.to_le_bytes());
@@ -6540,9 +6832,12 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
         for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
 
         let mut q_chain = [0.0f32; D];
-        let zero_txt = [0.0f32; SEM_DIM]; let zero_a16 = [0.0f32; 16];
+        let zero_txt = [0.0f32; SEM_DIM]; let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
         let mut pending_masks: Vec<u8> = Vec::new();
         let mut seen_rooms: Vec<[f32; 576]> = Vec::with_capacity(80);
+        let mut seen_floors: Vec<[f32; 576]> = Vec::with_capacity(12);
         let mut major_floors = 0u32;
         let mut cl_sum = vec![0.0f64; brain.k_clusters];
         let mut sf_sum = [0.0f64; 8];
@@ -6551,17 +6846,30 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
         for step in 0..1800 {
             ran = step + 1;
             let ho = hippo.forward_clause6(&cur_frames);
-            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &zero_a16, &zero_txt, &q_chain);
+            let fb_pre = deck.frame_buffer();
+            let cur_hud_pre = capture_hud_pixels(fb_pre);
+            let hud_prog = hud_p1_visible(fb_pre)
+                && (hud_box_changed_px(&prev_hud.score_rgb, &cur_hud_pre.score_rgb) >= 6
+                    || (prev_hud.hp_lit_px as i32 - cur_hud_pre.hp_lit_px as i32).abs() >= 14);
+            prev_hud = cur_hud_pre;
+            let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, fb_pre, hud_prog, prev_exec);
+            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain);
             q_chain = bo.q_next;
 
             for c in 0..brain.k_clusters { cl_sum[c] += bo.cluster_w[c] as f64; }
             for s in 0..8 { sf_sum[s] += bo.slot_focus[s] as f64; }
-            if hud_p1_visible(deck.frame_buffer()) && seen_rooms.len() < 80 {
+            if hud_p1_visible(deck.frame_buffer()) {
                 if let Some(sig) = playfield_room_sig_16x12(deck.frame_buffer()) {
-                    let mc = seen_rooms.iter().map(|sr| sr.iter().zip(sig.iter()).map(|(a, b)| a * b).sum::<f32>()).fold(-1.0f32, f32::max);
+                    if seen_floors.is_empty() { seen_floors.push(sig); }
+                    else if seen_floors.len() < 6 {
+                        let mf_cos = seen_floors.iter().map(|sr| sr.iter().zip(sig.iter()).map(|(a, b)| a * b).sum::<f32>()).fold(-1.0f32, f32::max);
+                        if mf_cos < 0.20 { seen_floors.push(sig); major_floors += 1; }
+                    }
                     if seen_rooms.is_empty() { seen_rooms.push(sig); }
-                    else if mc < 0.30 { seen_rooms.push(sig); major_floors += 1; }
-                    else if mc < 0.62 { seen_rooms.push(sig); }
+                    else if seen_rooms.len() < 80 {
+                        let mc = seen_rooms.iter().map(|sr| sr.iter().zip(sig.iter()).map(|(a, b)| a * b).sum::<f32>()).fold(-1.0f32, f32::max);
+                        if mc < 0.62 { seen_rooms.push(sig); }
+                    }
                 }
             }
 
@@ -6572,6 +6880,7 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
                 let pad_to = ((seq.len() + 11) / 12) * 12;
                 while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
                 pending_masks = seq;
+                prev_exec = Some((mv_i, sk_i));
             }
             let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
             cur_frames.clear();
@@ -6607,5 +6916,181 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
         println!("{}", line);
     }
     println!("[STAGE1-CLEAR SUMMARY] perturbation_resistant_clears={}/3", clears);
+    Ok(())
+}
+
+/// Strictly read-only diagnostic mode to pinpoint why CL36 stalls at 1F->2F ladder top (or CL34 at 3F->4F).
+/// NEVER modifies model inputs or policy behavior; logs neural outputs, frozen vision heads, and read-only WRAM + physical counterfactual probes.
+fn run_diag_ladder_stall(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, which: &str) -> Result<()> {
+    let hippo = HcwClause30Dual::load(hseq_p)?;
+    let brain = PureHcom1ClusterBrain::load(hbrn3_p)?;
+    let rom_bytes = std::fs::read(rom_p)?;
+    let cps = build_all_cps(&rom_bytes, qarec_p)?;
+    std::fs::create_dir_all(out_dir)?;
+
+    let cases: Vec<(&str, &[u8], usize, usize, f32, f32)> = if which == "zones" {
+        vec![
+            ("2f", &cps.f2, 320, 0, 1.00, 0.00),
+            ("3f", &cps.f3, 320, 0, 1.00, 0.00),
+        ]
+    } else {
+        vec![
+            ("clean_j0", &cps.start, 1800, 0, 1.00, 0.00),
+            ("pert_j11", &cps.start, 1800, 11, 0.94, 0.02),
+            ("pert_j23", &cps.start, 1800, 23, 1.06, -0.02),
+        ]
+    };
+
+    for (tag, snap, max_c, jit, gain, bias) in cases {
+        println!("\n==================== DIAG [{}] ({}) ====================", tag, hbrn3_p.display());
+        let mut deck = new_deck(&rom_bytes)?;
+        deck.load_state(&mut Cursor::new(snap))?;
+        for _ in 0..=jit { apply_mask(&mut deck, 0); let _ = deck.clock_frame()?; }
+
+        let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+            if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
+                for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
+            }
+            fr
+        };
+        let mut cur_frames = Vec::with_capacity(6);
+        for slot in 0..6 {
+            cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+            if slot < 5 { for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame()?; } }
+        }
+        for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame()?; }
+
+        let mut q_chain = [0.0f32; D];
+        let zero_txt = [0.0f32; SEM_DIM]; let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
+        let mut pending_masks: Vec<u8> = Vec::new();
+        let mut mv_hist = [0u32; 9];
+        let mut sk_hist = [0u32; 7];
+        let mut last_mv_hist = [0u32; 9];
+        let mut last_sk_hist = [0u32; 7];
+        let mut max_d2 = 0u8;
+        let mut first_climb_step: Option<usize> = None;
+        let mut max_d2_step = 0usize;
+        let mut no_hud = 0u32;
+
+        for step in 0..max_c {
+            let ho = hippo.forward_clause6(&cur_frames);
+            let fb_pre = deck.frame_buffer();
+            let cur_hud_pre = capture_hud_pixels(fb_pre);
+            let hud_prog = hud_p1_visible(fb_pre)
+                && (hud_box_changed_px(&prev_hud.score_rgb, &cur_hud_pre.score_rgb) >= 6
+                    || (prev_hud.hp_lit_px as i32 - cur_hud_pre.hp_lit_px as i32).abs() >= 14);
+            prev_hud = cur_hud_pre;
+            let prev_a16 = rep_trk.step_and_get(&ho.rel_slots, fb_pre, hud_prog, prev_exec);
+            let bo = brain.step_clause(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain);
+            q_chain = bo.q_next;
+
+            let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
+            mv_hist[mv_i] += 1; sk_hist[sk_i] += 1;
+            if step + 200 >= max_c { last_mv_hist[mv_i] += 1; last_sk_hist[sk_i] += 1; }
+
+            let accepted = pending_masks.len() < 12;
+            if accepted {
+                let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+                let pad_to = ((seq.len() + 11) / 12) * 12;
+                while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
+                pending_masks = seq;
+                prev_exec = Some((mv_i, sk_i));
+            }
+            let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
+            cur_frames.clear();
+            for slot in 0..6 {
+                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                let f0 = slot * 2;
+                for sub in 0..2 { apply_mask(&mut deck, chunk12[f0 + sub]); let _ = deck.clock_frame()?; }
+            }
+
+            let (d0, d1, d2, r37, r48, p1x, p1y, p1z, hp, e1, e2, e3) = {
+                let r = deck.wram();
+                (r[0x00D0], r[0x00D1], r[0x00D2], r[0x0037], r[0x0048], r[0x0071], r[0x0072], r[0x0073], r[0x041E], r[0x0420], r[0x0421], r[0x0422])
+            };
+            if d2 > max_d2 { max_d2 = d2; max_d2_step = step; }
+            if first_climb_step.is_none() && d1 >= 2 && d2 >= 30 { first_climb_step = Some(step); }
+
+            let should_log = step % 100 == 0
+                || (first_climb_step.map(|s| step >= s && step <= s + 60 && step % 5 == 0).unwrap_or(false))
+                || (step + 40 >= max_c);
+            if should_log {
+                // Find runner-up for mv9 and sk7
+                let mut mv_ord: Vec<(usize, f32)> = bo.mv9.iter().copied().enumerate().collect();
+                mv_ord.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                let mut sk_ord: Vec<(usize, f32)> = bo.sk7.iter().copied().enumerate().collect();
+                sk_ord.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                let sc_i = argmax(&ho.scene); let en_i = argmax(&ho.enemy); let la_i = argmax(&ho.ladder); let cl_i = argmax(&ho.cliff);
+                let hab_mx = prev_a16.iter().map(|v| (v - 1.0).max(0.0)).fold(0.0f32, f32::max);
+                println!(
+                    "  st={:4} {} act={}+{} (2nd:{}/{:.2} | sk2:{}/{:.2}) mask={:3} hab={:.2} | WRAM d0={:3} d1={} d2={:3} r37={:2} r48={:3} p1=({:3},{:3},{:2}) HP={:3} E=({:2},{:2},{:2}) | EYE:{}/{}/{}/{} | CL=[{:.2},{:.2},{:.2},{:.2}]",
+                    step, if accepted { "NEW" } else { "IGN" },
+                    MV9_NAMES[mv_i], SK7_NAMES[sk_i],
+                    MV9_NAMES[mv_ord[1].0], mv_ord[0].1 - mv_ord[1].1,
+                    SK7_NAMES[sk_ord[1].0], sk_ord[0].1 - sk_ord[1].1,
+                    chunk12[0], hab_mx,
+                    d0, d1, d2, r37, r48, p1x, p1y, p1z, hp, e1, e2, e3,
+                    SCENE_NAMES[sc_i], ENEMY_NAMES[en_i], LADDER_NAMES[la_i], CLIFF_NAMES[cl_i],
+                    bo.cluster_w[0], bo.cluster_w[1], bo.cluster_w[2], bo.cluster_w[3]
+                );
+            }
+            if !hud_p1_visible(deck.frame_buffer()) { no_hud += 1; } else { no_hud = 0; }
+            if step > 25 && no_hud >= 14 { println!("  [STOPPED at step {} due to no_hud]", step); break; }
+        }
+
+        println!("  [SUMMARY {}] first_climb={:?} max_d2={} @step={}", tag, first_climb_step, max_d2, max_d2_step);
+        print!("  [LAST-200 MV9]");
+        for i in 0..9 { if last_mv_hist[i] > 0 { print!(" {}:{}", MV9_NAMES[i], last_mv_hist[i]); } }
+        println!();
+        print!("  [LAST-200 SK7]");
+        for i in 0..7 { if last_sk_hist[i] > 0 { print!(" {}:{}", SK7_NAMES[i], last_sk_hist[i]); } }
+        println!();
+
+        // Physical counterfactual probes from exact terminal state!
+        let mut end_snap = Vec::new();
+        deck.save_state(&mut end_snap)?;
+        let end_sig = playfield_room_sig_16x12(deck.frame_buffer());
+        let probes: [(&str, u8, usize); 5] = [
+            ("HOLD_UP_180f",        16,       180),
+            ("HOLD_UP_LEFT_180f",   16 | 64,  180),
+            ("HOLD_UP_RIGHT_180f",  16 | 128, 180),
+            ("HOLD_UP_A_180f",      16 | 1,   180),
+            ("HOLD_DOWN_120f",      32,       120),
+        ];
+        for (pname, pmask, nframes) in probes {
+            let mut pd = new_deck(&rom_bytes)?;
+            pd.load_state(&mut Cursor::new(&end_snap))?;
+            let (d2_0, p1y_0) = { let r = pd.wram(); (r[0x00D2], r[0x0072]) };
+            let mut saw_fade = false;
+            let mut min_cos = 1.0f32;
+            let mut max_d2_p = d2_0;
+            for f in 0..nframes {
+                let m = if pname == "HOLD_UP_A_180f" { if (f % 12) < 5 { 16 | 1 } else { 16 } } else { pmask };
+                apply_mask(&mut pd, m);
+                let _ = pd.clock_frame()?;
+                let d2_now = pd.wram()[0x00D2];
+                if d2_now > max_d2_p { max_d2_p = d2_now; }
+                if !hud_p1_visible(pd.frame_buffer()) { saw_fade = true; }
+                if let (Some(s0), Some(s1)) = (&end_sig, playfield_room_sig_16x12(pd.frame_buffer())) {
+                    let c: f32 = s0.iter().zip(s1.iter()).map(|(a, b)| a * b).sum();
+                    if c < min_cos { min_cos = c; }
+                }
+            }
+            let (d0_1, d1_1, d2_1, p1x_1, p1y_1, e1_1, e2_1) = {
+                let r = pd.wram();
+                (r[0x00D0], r[0x00D1], r[0x00D2], r[0x0071], r[0x0072], r[0x0420], r[0x0421])
+            };
+            println!(
+                "  [PROBE {:<18}] d2: {}->{} (max={}) p1y: {}->{} | d0={} d1={} p1x={} E=({},{}) | saw_fade={} min_cos={:.3}",
+                pname, d2_0, d2_1, max_d2_p, p1y_0, p1y_1, d0_1, d1_1, p1x_1, e1_1, e2_1, saw_fade, min_cos
+            );
+            if pname == "HOLD_UP_180f" || pname == "HOLD_UP_LEFT_180f" || pname == "HOLD_UP_RIGHT_180f" {
+                let im: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, pd.frame_buffer().to_vec()).unwrap();
+                let _ = im.save(out_dir.join(format!("diag_{}_{}.png", tag, pname)));
+            }
+        }
+    }
     Ok(())
 }

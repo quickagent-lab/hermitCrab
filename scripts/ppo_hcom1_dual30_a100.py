@@ -18,22 +18,31 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from train_hcw_action_seq6 import D, SEM_DIM
-from train_pure_hcom1_dual30_a100 import PureHCOM1Dual30Brain, export_hbrn2_fp16_and_parity
 
 
 def load_hrld30(paths: list[Path]):
-    rels, zss, zds, qins = [], [], [], []
+    rels, zss, zds, qins, a16s = [], [], [], [], []
     mvs, sks, dones, zones = [], [], [], []
     old_lps, rews, ep_ids, step_ids = [], [], [], []
     ep_offset = 0
 
-    rec_fmt = "<512f128f128f64f4B4f2I"
-    rec_sz = struct.calcsize(rec_fmt)
-    assert rec_sz == 3356, f"Unexpected rec_sz={rec_sz}"
+    rec_fmt_v1 = "<512f128f128f64f4B4f2I"
+    rec_sz_v1 = struct.calcsize(rec_fmt_v1)
+    assert rec_sz_v1 == 3356, f"Unexpected rec_sz_v1={rec_sz_v1}"
+
+    rec_fmt_v2 = "<512f128f128f64f16f4B4f2I"
+    rec_sz_v2 = struct.calcsize(rec_fmt_v2)
+    assert rec_sz_v2 == 3420, f"Unexpected rec_sz_v2={rec_sz_v2}"
+
+    zero16 = (0.0,) * 16
 
     for p in paths:
         raw = p.read_bytes()
-        assert raw[:8] == b"HRLD3001", f"Bad magic in {p}: {raw[:8]}"
+        magic = raw[:8]
+        assert magic in (b"HRLD3001", b"HRLD3002"), f"Bad magic in {p}: {magic}"
+        is_v2 = (magic == b"HRLD3002")
+        rec_fmt = rec_fmt_v2 if is_v2 else rec_fmt_v1
+        rec_sz = rec_sz_v2 if is_v2 else rec_sz_v1
         (n,) = struct.unpack_from("<I", raw, 8)
         off = 12
         max_ep = 0
@@ -44,9 +53,16 @@ def load_hrld30(paths: list[Path]):
             zss.append(vals[512:640])
             zds.append(vals[640:768])
             qins.append(vals[768:832])
-            mv, sk, dn, zn = vals[832:836]
-            olp, rw, _vl, _st = vals[836:840]
-            eid, sid = vals[840:842]
+            if is_v2:
+                a16s.append(vals[832:848])
+                mv, sk, dn, zn = vals[848:852]
+                olp, rw, _vl, _st = vals[852:856]
+                eid, sid = vals[856:858]
+            else:
+                a16s.append(zero16)
+                mv, sk, dn, zn = vals[832:836]
+                olp, rw, _vl, _st = vals[836:840]
+                eid, sid = vals[840:842]
             mvs.append(mv); sks.append(sk); dones.append(dn); zones.append(zn)
             old_lps.append(olp); rews.append(rw)
             ep_ids.append(ep_offset + eid); step_ids.append(sid)
@@ -59,6 +75,7 @@ def load_hrld30(paths: list[Path]):
         "zs": torch.tensor(zss, dtype=torch.float32),
         "zd": torch.tensor(zds, dtype=torch.float32),
         "qin": torch.tensor(qins, dtype=torch.float32),
+        "a16": torch.tensor(a16s, dtype=torch.float32),
         "mv": torch.tensor(mvs, dtype=torch.long),
         "sk": torch.tensor(sks, dtype=torch.long),
         "done": torch.tensor(dones, dtype=torch.float32),
@@ -92,6 +109,7 @@ def compute_returns_adv(rew: torch.Tensor, done: torch.Tensor, ep: torch.Tensor,
 
 
 def main():
+    from train_pure_hcom1_dual30_a100 import PureHCOM1Dual30Brain, export_hbrn2_fp16_and_parity
     ap = argparse.ArgumentParser()
     ap.add_argument("--init-pt", required=True)
     ap.add_argument("--ref-pt", required=True, help="Frozen base anchor checkpoint for KL regularization")

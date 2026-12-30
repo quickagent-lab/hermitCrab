@@ -341,3 +341,18 @@ $exe = "d:\project\bert-simple\hermitcrab_rs\target\release\hermitcrab_memory_en
         checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it4.parity.bin
       # -> global_max_abs_diff=3.815e-6 | avg_cpu_latency=0.474 ms/clause (实机 0.24 ms/句!) | STATUS=0-BIT PASS!
       ```
+
+14. **V6 第六步：`CL37 → CL80` 跨句直接相减 + `HBRN0004` 纯生物突触疲劳对角自抑制算子（`418.0 KB` FP16，远端 201 A100 训练 + 本地纯 CPU `0-BIT` 验真，详见 [HANDOFF_20261230_DD2_HBRN0004_CL37_CL80.md](HANDOFF_20261230_DD2_HBRN0004_CL37_CL80.md)）**：
+    - **实机诊断与核心修复（`CL37 → CL56`）**：
+      - 新增只读 `--diag-ladder-stall` 定位 `CL36` 梯顶卡顿真因（折返镜头 `d0=100` 视角混叠 + 活敌软锁梯），彻底修复 `cluster_slot_focus` 无界爆炸（`±17.99 → ±1.22`）、`build_all_cps` 开机随机 WRAM 误抓标题、`seen_floors` 跨楼层好奇心泄露，升级 `HRLD3002` 真实接入 `prev_a16` 并搭建跨平台远端 A100 脚本 `scripts/run_stage1_remote_a100.py`（严禁使用本地 GPU）。
+      - **`CL46`**：全程抗扰 `--eval-stage1-clear` 首次 **2/3 路突破 `1F` 登上 `2F`**（`pert_j11` 抵 `2F→3F` 白梯脚 `8/8` 满血）；**`CL48`**（纯无监督）：`2f` 创新高 `004870 (6/8 X2)` 零掉崖；**`CL50`**：**`236` 句（`47.2s`，比 `CL34` 快 `2.2×`）零死满血 `8/8 X3` 速杀 Boss 进 Stage 2 `PH·1`**（`0-BIT PASS 4.292e-6`）；**`CL55`**（纯无监督）：rollout 总回报创全周期新高 **`+2,140.4`**（`MAJOR_FLOORS=47, STAGE2_CLEARS=1`）。
+    - **跨句直接相减检测 + `HBRN0004` 对角自抑制习惯化算子（`CL57 → CL80`，`418.0 KB` FP16，仅 `+0.5 KB`）**：
+      - 针对单句差分与短记忆指数平均无法察觉跨句重复的本质瓶颈，在 Rust 侧实现未归一化静态槽相减 `d_env` + `16×12` 前景局部峰值差门控 `max_cell_diff >= 0.068`（将 Boss 锁屏误触率从 `48.5%` 砍至 `18.5%`）+ `10` 步宽限期，并在大脑侧新增严格非正对角自抑制算子 `hab_mv/hab_sk`（`off-diag == 0.0`，只疲劳当前空转动作通道，绝不向 `下/左下` 注入跨通道偏置，正常步 `hab16 == 0` 严格无损）。
+      - **`CL73 → CL80`（8 轮全 `0-BIT PASS`）**：**`5/8` 轮单区通关 Boss 进 Stage 2**，其中 `CL76 / CL77 / CL78` 连续 3 轮命中 **`236` 句（`47.2s`）`8/8 X3` 零死进 Stage 2 `PH·1`**；**`CL74 pert_j11`、`CL76 pert_j23`、`CL78 pert_j11` 三次从 `000000` 抗扰突破 `1F → 2F` 并爬至 `2F→3F` 白色梯子最顶格（`8/8` 满血）**；**`CL79`**（纯无监督）首创单轮 rollout **`STAGE2_CLEARS=2`、`+2,000.9`**；**`CL80`**（纯无监督）`--eval-stage1-clear` 3/3 全部 `X3` 零死活满 1800 句。
+      - **纯 Rust 严格 `0-bit` 复验**：
+        ```powershell
+        .\target_nes_train\release\examples\hermitcrab_dd2_visual_brain.exe --verify-hbrn3 `
+          checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it78.hbrn `
+          checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it78.parity.bin
+        # -> global_max_abs_diff=2.861e-6 | avg_cpu_latency=0.178 ms/clause | STATUS=0-BIT PASS!
+        ```
