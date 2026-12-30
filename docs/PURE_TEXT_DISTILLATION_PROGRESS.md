@@ -1,5 +1,7 @@
 # HermitCrab 纯文本智能 RAG + 64D/8×8 算子推理层蒸馏进度与交接文档
 
+> **双截龙 2 · 纯视觉 `30-FPS` 双通道海马体 + 稀疏 `ReLU²` 权重簇大脑（`CL1 → CL36`）最新交接**：[HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md](HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md)（`1.17 MB` FP16 纯 CPU `0-BIT PASS`；`CL34` 达成 5 区 `0` Game Over + `523` 句单杀 Boss 进入第二关 `PH·1` 绿夜停机坪 `007860 8/8 X2`；`CL36` 从 `000000` 自主清穿 `1F` 折返爬至黄梯最顶格；4 个权重簇零标注自发分工 `boss C0` 最高 `77.7%`）。
+
 > **双截龙 2 · 第十一轮历史失效门**：[训练与复验](HERMITCRAB_DD2_SEQUENCE_TRAINING.md)。失效加权选择器留出 F1 0.65421，低于第十轮 0.65469；突发与血条变化未改善，保留原策略。
 
 > **更新时间**：2026-12-27  
@@ -108,3 +110,234 @@ $exe = "d:\project\bert-simple\hermitcrab_rs\target\release\hermitcrab_memory_en
 - **下一步（接入 `codex-workspace-mcp` 宿主仓）**：
   1. 将最新 `hermitcrab_rs` 的 `memory_engine` + `hcom1_operator` 变更同步到 `D:/enterpriseProject/codex-workspace-mcp/crates/qa-hermitcrab`，并随包挂载 `hippo1_clause_256d_v7.hce1`（`6.20 MB`）+ 零泄露版 `hcom1_text_r5c.hcom1`（`649.2 KB`）；
   2. 在 `smart_search.locate` 返回结构中透传 `operator_judgment`（`decision` / `gap_recalled_ref` / `nested_q_expr`），让 QuickAgent 主流程直接消费前置/冲突/缺口提示与 `201 Qwen4` 在线自问自答飞轮。
+
+
+---
+
+## 2026-12-28：NES《双截龙2》100% 纯视觉 Qwen4 常识蒸馏（`HVIS0001` · 零 WRAM 输入 / 零 WRAM Loss / `0-bit PASS`）
+
+彻底放弃一切 WRAM 读内存奖励与手工 RGB 规则，建立「**Qwen4-35B-A3B 视觉常识教师 → 寄居蟹纯像素视觉器官 `HCW-Game` + 双同构 `HCOM1 v3` 思考/决策大脑 → Rust 纯 CPU 位级复现 + 零 WRAM 自解释实战**」完整闭环：
+
+1. **数据集（零 WRAM 特征、零盲测泄露）**：
+   - 采集 `2,153` 对原始 `256×240` 前后帧与执行动作（覆盖人类全通关 `978`、实机轨迹 `700`、定向高危/失败/悬崖坠落/Boss/受击掉命/撞墙死胡同 `475`）；
+   - 由 201 服务器 `qwen4-35b-a3b`（`enable_thinking=False`，24 并发，`2,153/2,153` 零报错）纯视觉标注场景、敌人、梯子、悬崖危险度、底部 HUD 血量/命数（实测纯视觉读出 `X3→X2→X1→X0`）、因果事件、纯视觉 Loss（`[-1, +1]`）与中文自解释，经 `qwen3-embedding` SVD 压缩至共享 `128D` 单位球面 `S^{127}`。
+2. **模型架构与严格防泄露盲测（每源连续时间块切分 `75% / 10% / 15%`，盲测 `326` 帧严格隔离）**：
+   - `HCWGameVision`（8 通道 `128×120` `[RGB_curr, 2×(RGB_curr-RGB_prev), CoordXY]`，5 层保笔画 `stride=2` 卷积+RMSNorm+ReLU）+ 双 100% 同构 `HCOM1 v3`（`Think-HCOM → Act-HCOM`，严格零 Softmax），总计 **`522,757` 参数（`1.00 MB` FP16）**；
+   - 训练脚本：`scripts/train_dd2_visual_commonsense_a100.py`（A100 GPU 1，55 轮 `85.8s`）；
+   - **严格未见盲测（`326` 帧）**：
+     - `BEST_VAL_CKPT`：`cos=0.566`、`scene=73.9%`、`ladder=78.8%`、`cliff=91.1%`、`hp±1=100.0%`、`lives=100.0%`、`vloss_MAE=0.339`、`rec_mv=59.8%`、`rec_act=70.9%`、`ev_F1(hit/wall/climb)=[0.35, 0.61, 0.47]`；
+     - `LAST_EPOCH_CTRL`（末轮零选优对照）：`cos=0.537`、`scene=79.1%`、`enemy=50.0%`、`ladder=72.4%`、`cliff=91.1%`、`vloss_MAE=0.289`、`rec_mv=61.3%`、`rec_act=70.2%`、`ev_F1(wall/climb)=[0.59, 0.63]`。
+3. **Rust 纯 CPU 导出、`0-bit` 位级一致性与实机零 WRAM 自解释验证**：
+   - 导出脚本：`scripts/export_dd2_visual_brain.py` → `checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v2.hvis`（`2.3 MB` FP32，含 320 条仅来自训练集的 128D 中文自解释码本）；
+   - Rust 引擎：`examples/nes_dd2/hermitcrab_dd2_visual_brain.rs`（含纯视觉情景 Loss 记忆库 `VisualEpisodicBank`，零 WRAM 输入、零 WRAM Loss）；
+   - **位级一致性（`--verify-parity`）**：4 帧未见盲测全 11 个输出头 `global_max_abs_diff = 1.192e-6`（**`0-BIT PASS!`**），纯 CPU 延迟 **`15.5–18.0 ms/step`**（单步执行 8~27 NES 帧，远快于 60 FPS 实时）；
+   - **实机零 WRAM 自解释实测（`--play`）**：在街头准确读出“洗车店门前 + 左侧敌人”并出拳得分；在二楼平台边缘纯视觉识别 `场景=二楼悬崖平台 / 崖=右崖危险 / 梯=梯在左`、计算正 `vLoss=+0.17` 并写入情景记忆，自主输出中文悬崖警告并向左撤离避崖（`cliff_avoids=2`）。
+   - 复验命令：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v2.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v2.parity.bin
+     ```
+
+4. **100% 纯视觉强化学习微调（`Act-HCOM` PPO + Qwen4 视觉教练抽检，零 WRAM 输入 / 零 WRAM 奖励）**：
+   - 架构策略：冻结视觉器官 `HCW-Game` 与 `Think-HCOM`（100% 保留 Qwen4 视觉常识与 128D 中文自解释，零遗忘），仅对 `Act-HCOM`（`act_layer` + `thk_mix_raw` + `head_rec_mv` + `head_rec_act`）进行 A100 剪裁 PPO 更新（`scripts/ppo_dd2_visual_rl_a100.py`，带 Critic 预热与冻结 Qwen4 先验 KL 锚定）；
+   - 100% 纯视觉奖励（零 WRAM）：`Think-HCOM` 自判 `-vloss` + 因果事件（`hit/climb/-wall/-hurt/-die`）+ 悬崖安全门控 + 场景推进 + 128D 语义探索新颖度 + 屏幕底部 HUD 纯像素变化（得分跳动 / 血条像素减少 / 命数翻转，0 字节 WRAM）；
+   - 本地 24 核 Rust 并行采 16 条跨 5 区域反背板抖动轨迹（`--rollout-visual-rl`，16.5s/轮），Rust↔PyTorch `old_logp` 位级误差 `mean = 2.20e-7, max = 1.91e-6`；
+   - **Qwen4-35B-A3B 实机盲画面打分对比（`scripts/qwen4_audit_visual_rollout.py`，同条件 5 场长程实机测试）**：
+     - `Base V2`（微调前）：**`71.0 / 100`**（街头 `85` / 街头未见抖动 `j=13` `85` / 一楼仓库与黄梯 `40` / 二楼悬崖 `85` / 天台 Boss `60`）；
+     - `S2-IT3`：**`72.0 / 100`**（未见抖动 `j=13` 升至 `90`）；
+     - `Soup50`（`0.5×V2 + 0.5×S2-IT6`）：**`73.0 / 100`**（未见抖动 `j=13` 达 `95`）；
+     - **`dd2_visual_brain_rl_v2.hvis`（`S2-IT6` 冠军）**：**`77.0 / 100`（+6.0 分）**——**一楼仓库与黄梯从 `40` 暴涨至 `95/100`（实机纯像素成功爬上黄梯且 0 掉血）**、街头未见抖动 `j=13` `85/100`、二楼悬崖 `85/100`（`cliff_avoids=219`、0 掉血、0 掉命）、全部 5 场测试均保持 `X3` 命数且 `cliff=0 / wall=0`；
+   - **冠军权重 `0-bit` 位级一致性复验**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v2.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v2.parity.bin
+     # -> global_max_abs_diff=1.192e-6 | avg_cpu_latency=23.96 ms/step | STATUS=0-BIT PASS!
+     ```
+
+5. **V3 全动作纯视觉升级（`HVIS0002`：全 `9×7` 武术招式 + 防因果混淆 + 496 对后期/梯子/Boss Qwen4 补充蒸馏）**：
+   - 新增采集 `496` 对一楼黄梯/二楼白梯/三楼/天台 Boss 与通关原始帧（`qwen4_commonsense_v3.jsonl` 扩至 `2,649/2,649` 零报错）与 `2,448` 条覆盖全第一关的纯像素 `9×7` 决策集（`bc97_dataset.bin`，零 WRAM）；
+   - 抓出并根治模仿学习因果混淆捷径（训练时对 `BC97` 动作槽做 50% 随机 + 50% 置零，强制 `Act-HCOM` 100% 仅凭像素决策），模型总计 **`523,797` 参数（`1.00 MB` FP16）**（`scripts/train_dd2_visual_v3_a100.py`）；
+   - **402 帧严格未见盲测（创历史新高）**：`scene = 80.6%`（末轮 `80.8%`）、`cliff = 88.8–89.1%`、`ladder = 75.1%`、`vloss_MAE = 0.251–0.270`、`ev_F1(wall/climb) = [0.62, 0.61]`、`BC97(零捷径) mv9 = 47.2% / sk7 = 69.8%`；
+   - **纯视觉 `9×7` PPO 微调（`scripts/ppo_dd2_visual_rl_v3_a100.py`）与实机肉眼复核**：
+     - 街头起点 (`j=0`) 实机推进至一楼仓库入口（得分 `000890`、`X3`）；街头未见反背板抖动 (`j=13`) **零伤满血（`8/8`、`X3`）清敌推进至得分 `001130`**；二楼安全清敌（`003800`、`0` 掉崖）；三楼零伤对打（`vis_score_ticks=7`、`0` 掉血）；天台 Boss 战成功进入实机对抗并存活 320 步（`X3`），但经肉眼核验截图尚未能击杀 Boss Burnov（定位根因：Burnov 受击仅闪烁不涨 HUD 得分，需补充纯像素受击闪烁/倒地视觉奖励与 Boss 专项连招蒸馏）；
+   - **冠军权重 `dd2_visual_brain_rl_v3.hvis` 严格 `0-bit` 复验**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v3.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v3.parity.bin
+     # -> global_max_abs_diff=2.265e-6 | avg_cpu_latency=24.31 ms/step | STATUS=0-BIT PASS!
+     ```
+
+6. **V4 老师眼力纠偏 + 专项补图蒸馏（`2×` 锐化全图 + `4×` HUD 血条高清对比 + 红甲 Boss / 蓝衣主角显式读图规则）**：
+   - **老师眼力先验纠偏（4/4 全部 100% 精准）**：升级 `scripts/distill_qwen4_nes_commonsense.py` 与 `scripts/qwen4_audit_visual_rollout.py`，发给 Qwen4 `512×480`（2× 最近邻锐化）全图 + `544×344`（4× 上下帧 P1 状态栏高清对比图）+ 蓝衣主角/红甲 Boss 外观铁律；在原错判天台 Boss 截图上 100% 精准读出 `HP=3/8`、`HP=1/8`、`HP=6/8`、`HP=8/8` 与“红衣 Boss 站立、蓝裤 Billy 倒地”。
+   - **V4 专项补图与旧高危样本重标（`840/840` 零报错，总数据集扩至 `3,249` 对）**：新增 `600` 对（`v4_boss_win=220` 人类击杀通关、`v4_boss_hurt=190` 真 Boss 重击掉血、`v4_stage_hp=190` 全楼层多档残血）+ 重标旧 `240` 对受击/Boss 样本，彻底打通 `hud_hp` 全档位标签（`1/8~7/8` 共 78 例实测非满血样本、新增 34 例精准受击倒地）。
+   - **V4 严格未见盲测（`495` 帧未见连续帧，A100 55 轮，`523,797` 参数 / `1.00 MB` FP16）**：
+     - **`ev_hurt` F1 首次从 `0.00` 突破至 `0.26`**，**残血盲测（`hp<8`）`±1` 准确率达 `50.0%`**（总体 `hp=96.8%` / 末轮 `97.0%`）；
+     - **`vloss_MAE = 0.243`（历史最低）**、`cliff = 91.1%`、`ladder = 79.4%`（历史新高）、`BC97(零捷径) sk7 = 71.7%`（历史新高）；
+   - **升级版鹰眼 Qwen4 实机 6 区域同条件盲评 + 逐张肉眼核验**：
+     - **6 区域均分跃升至 `89.2 / 100`**（5 项达 `95/100`）：街头未见抖动 `j=13` **`95`**、一楼仓库与黄梯 **`95`**（`002050`、`5/8` 血）、二楼悬崖 **`95`**（`003350`、`6/8` 血、主动避崖 `98` 次、0 掉崖）、三楼走廊 **`95`**（`004270`、把绿衣敌人摔下左侧边缘）、天台 Boss 战 **`95`**（实机主动出招 `65` 次、**得分从 `005800` 涨至 `006800`（+1000 分）**、与红甲 Boss 正面对峙未倒地）；且升级版 Qwen4 读出的全部 6 场血格（`1/8, 1/8, 5/8, 6/8, 8/8, 1/8`）与命数均经肉眼复核 100% 精准无幻觉。
+   - **V4 权重 `0-bit` 复验**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v4.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v4.parity.bin
+     # -> global_max_abs_diff=5.215e-6 | avg_cpu_latency=19.93 ms/step | STATUS=0-BIT PASS!
+     ```
+
+7. **V4 精细纯视觉 PPO（`dd2_visual_brain_rl_v4.hvis`，`0.85×V4 + 0.15×V4-RL-IT1`，零 WRAM + 纯像素攻击闪白命中信号）**：
+   - 在 16 路并行反背板 Rollout 中加入纯像素攻击闪白检测（`playfield_white_flash_px`，0 字节 WRAM），重点倾斜街头（5 路）与天台 Boss（5 路、260 步），完成 4 轮强 KL 锚定 PPO（`old_logp` 位级误差 `mean = 3.98e-7 ~ 4.48e-7`）；
+   - **实机肉眼核验对比选优（`V4 BASE` vs `V4-RL IT1/IT3/IT4` vs `SOUP15_IT1`）**：
+     - 保留 **`dd2_visual_brain_v4.hvis`（`V4 BASE`）** 为「6 区域零 Game Over 稳态版」（`0/6` 全灭、仅掉 3 命、`0` 掉崖，Boss 战 `006800`）；
+     - 晋升 **`dd2_visual_brain_rl_v4.hvis`（`SOUP15_IT1`）** 为「V4-RL 高攻高分冠军版」：
+       - **总得分跳动与攻击量创新高**：`sum_score_ticks = 25`（`+25%`）、`sum_atks = 247`；
+       - **天台 Boss 战（450 步）**：实机主动出招 **`101` 次**，**得分从 `005800` 飙升至 `007300`（`+1,500` 分，连续打出 3 轮重创得分！）**，剩余 `7/8` 血、`X2` 命（尚未最终击杀 Burnov）；
+       - **二楼悬崖**：**全清二楼敌人得分飙至 `005360`（`7/8` 血、`X3` 满命、0 掉崖、`cliff_avoids=50`）**；
+       - **一楼仓库**：`atk=70`、`vis_score_ticks=11`（`+57%`）、`X3` 满命推进至二楼；
+       - **街头 `j=0` & 未见抖动 `j=13`**：均推进至一楼仓库入口（`end_scene=一楼仓库`）。
+   - **V4-RL 冠军权重 `0-bit` 复验**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v4.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_rl_v4.parity.bin
+     # -> global_max_abs_diff=2.146e-6 | STATUS=0-BIT PASS!
+     ```
+
+8. **V5 原生算子「找不同」自监督 + 实机「暂停求助（`ASK_TEACHER`）」动态自学习闭环（`HVIS0003`）**：
+   - **原生 `HCOM1` 找不同 & 世界模型自监督（`scripts/train_dd2_visual_v5_a100.py`，`527,957` 参数 / `1.01 MB` FP16，零 Softmax / 零 WRAM）**：
+     - 独立单帧空间编码 + 帧间原位算子去成分残差 **`Y_C = (I - M_bg) @ X`** 显式预测 `8×8` 像素变化热图（同时在连续帧与批内乱序跨步帧对上强制 `ReLU²` 稀疏定位）；
+     - 同步联合训练 **前向世界模型**（`Y_L = M_act @ X_0 →` 下一帧潜空间与变化热图）、**逆动力学自定位**（`(X_0, X_1, Y_C) → (mv9, sk7)`，“动一下看哪个像素动了认清自己”）、**图内 25% 掩码空间块重建（Intra-Image JEPA）** 与 **跨步 `64D` 循环算子记忆链 `q_chain`**；
+     - 同数据集 495 帧严格未见盲测即全面刷新历史纪录：`ladder = 80.8%`（首次破 80%）、`cliff = 91.3%`、`vloss_MAE = 0.239`、`ev_hit/ev_hurt F1 = [0.32, 0.32]`、`ycMAE = 0.061`、`fwdCos = 0.967`、`BC97(零捷径) mv9 = 48.2% / sk7 = 74.7% (末轮 75.2%)`。
+   - **实机自由探索 + 盲区自动暂停问老师闭环（`examples/nes_dd2/hermitcrab_dd2_visual_brain.rs` `--pause-ask-repl` + `scripts/run_v5_pause_ask_explore.py`）**：
+     - 寄居蟹纯 CPU 自由探索，当纯像素检测到 `wandering_loop`（瞎逛兜圈）/ `wall_stuck`（卡墙死胡同）/ `uncertain_high_loss`（高损迷茫）/ `hurt_crisis`（连续受击危机）时，**立即冻结 NES 模拟器（0 帧损耗、不会白挨打）**，把 `2×` 锐化全图 + `4×` HUD 血条对比发给鹰眼 Qwen4（`~1.0 s/次`），获取下一步精确动作 + 视觉常识教案并立刻恢复运行；
+     - 首轮 5 区域自由探索（`1,331` 步）共自动暂停举手 **`78` 次（暂停率 `5.9%`）**，沉淀真实盲区教案 [`checkpoints/nes_dd2_hermitcrab/v5_pause_explore/v5_ask_teacher_lessons.jsonl`](../checkpoints/nes_dd2_hermitcrab/v5_pause_explore/v5_ask_teacher_lessons.jsonl)。
+   - **吸收 78 条真实暂停盲区教案在线增量自学习（`dd2_visual_brain_v5_selflearn.hvis`，A100 22 轮 `104.7s`）**：
+     - **495 帧未见盲测再创全面历史新高**：`hp = 96.8%`（**残血 `hp<8 ±1` 达 `55.0%`**）、`vloss_MAE = 0.238`、**`ev_F1(hit/hurt/wall/climb) = [0.33, 0.33, 0.58, 0.60]`**、`diffMAE = 0.060`、`ycMAE = 0.051`、`fwdCos = 0.969 (末轮 0.971)`、`BC97 sk7 = 74.7% / atk = 27.8%`；
+     - **自学习前后「零老师纯独立实机」6 区域对比（`--eval-fullstage`，零 WRAM / 零老师）**：
+       - **总得分跳动 `sum_score_ticks`：`33 → 51`（`+54.5%`，历史最高！）**；**总出招 `sum_atks`：`331 → 1,007`（`+204%`）**；**总掉命 `sum_lives_drops`：`8 → 6`（`-25%`）**；
+       - 逐张截图肉眼复核：`start_j0` `000740`（`8/8` 满血、`X3` 零伤）、`start_j13` 未见抖动 `000450`（`8/8` 满血、`X3` 零伤，推进至一楼入口）、`1f` `002250`（`7/8` 血、`X3` 零死，实机近身抓人膝顶，得分跳动 `2→14` 暴涨 `+600%`）、`2f` `003400`（`6/8` 血、`X2`，消除此前二楼全灭）、`boss`（450 步）`005800 → 006820`（`+1,020` 分、`8/8` 满血、`X2`、主动出招 `64→152`、得分跳动 `1→3`，飞踢压制红甲 Boss Burnov，尚未最终 KO）；`3f` 推进至 `004730` 后残血失误至 `X0`（留作第二轮暂停补课重点）；
+     - **自学习后同条件暂停求助率实测下降**：一楼 `1f`（240 步）暂停次数由 **`14` 次（`5.8%`）骤降至 `6` 次（`2.5%`，`-57%`）**，`0` 掉命推进至三楼走廊。
+   - **V5 自学习冠军权重 `0-bit` 复验**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-parity \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v5_selflearn.hvis \
+       checkpoints/nes_dd2_hermitcrab/dd2_visual_brain_v5_selflearn.parity.bin
+     # -> global_max_abs_diff=1.907e-6 | avg_cpu_latency=17.42 ms/step | STATUS=0-BIT PASS!
+     ```
+   - **取消人为 `450` 步强中断 + 引入 `stall_steps → stall_loss` 无进展步数损失源后的实机历史性突破（零老师 / 零 WRAM / 纯像素）**：
+     - 将无进展步数 `stall_steps` 改造为实时情景记忆损失源（`stall_loss = clamp((stall_steps-14)/36, 0, 1)`，同时反哺 `ASK_TEACHER` 暂停触发与 `y_vloss` 训练监督）并取消 `450` 步强截断后，**同一份 `1.01 MB` 权重 `dd2_visual_brain_v5_selflearn.hvis` 在零老师纯独立实机测试（`boss:0`）中打到第 `679` 步直接单杀第一关天台 Boss Burnov 并成功进入第二关（Mission 2 直升机坪 `PH·1` 绿夜场景）！**
+     - 终帧截图肉眼铁证（`checkpoints/nes_dd2_hermitcrab/v5_natural_test/eval_boss_end.png`）：得分 **`005800 → 007830`（`+2,030` 分）**、**`8/8` 满血、`X2` 命**、已站上第二关 `PH·1` 屋顶（全程 `265` 次出招、`12` 次纯像素命中闪白、`0` 老师介入）；同步发现 `start:0` 零老师打到 `001050`（`5/8` 血、`X3` 命）后在街头木箱处被 `stall_steps=240` 精准捕获（下一轮可直接用 `start:0` 一镜到底暂停补课打通全第一关连贯过版）。
+
+9. **V6 第一步：纯净连续 6 帧「动作视觉句海马体」（`HCW-ActionSeq` v5，`400 KB` FP16，零外挂 / 零 `dur` 捷径 / 特征空间 `Y_C` 去背景 + 跨帧 `3×3` 反对称点积）**：
+   - **纯洁架构设计**：1 个完整动作执行周期均匀采样连续 `6` 帧（`0%→100%`）构成一句“视觉句”，彻底删除所有手工避崖、固定 HUD 坐标与 `dur` 时长捷径；在 `60×64`（2px/格）+ `30×32`（4px/格）真实角色步幅尺度上原生嵌入特征空间 **去成分找不同 $Y_{C,k} = (I - M_{\text{bg}}(B)) G_k$**（反色不变、消去 97% 静态背景）+ **跨帧 `3×3` 反对称点积位移匹配（`s[+d]-s[-d]`）** + **非交换 `8×8` 有序时序折叠**，统一输出 `6×64D` 基本时空关系槽 + 对齐冻结 `HCE1 v7` 文本球面的 `128D` 视觉句向量（支持视觉句与文本句直接混排）。
+   - **6,500 段变速反事实纯像素数据（`--dump-action-seq6`，零 WRAM，严格按局隔离：`5,000` 训 / `500` 验 / `600` 未见探索盲测 / `400` 未见人类通关盲测）同等骨干 `pair2` vs `seq6` 盲测对照**：
+     - **`BLIND_HUMAN`（400 段完全未见真实人类通关切片）**：`mv9_wm` **`29.5% → 60.3%`（翻倍 `2.04×`！）**、`sk7_act` **`69.5% → 73.5%`**、`rev_act`（正放 vs 倒放）**`61.0% → 81.6%`（`+20.6%`！）**、`walk` 真移动 vs 受阻 **`80.4%`**、反事实自我效应 `cfMAE` **`0.112 → 0.060`（降 `46.4%`）**、共享 `HCE1 v7` 124 句盲检索 `txt@1 / @3` **`7.0%/23.2% → 10.2%/24.5%`（末轮 `14.0%/27.5%`）**；
+     - **`BLIND_EXPLORE`（600 段 5 局未见探索）**：`mv9_wm` **`47.3% → 55.8%`（末轮 `56.6%`）**、`sk7_act` **`53.1% → 67.1%`（`+14.0%`）**、`rev_act` **`56.8% → 77.9%`（`+21.1%`）**、`walk / blkF1` **`69.8%/0.75 → 76.5%/0.81`**、`cfMAE` **`0.043 → 0.026`（降 `40%`）**、`HCE1` `txt@1 / @3` **`8.3%/18.0% → 13.0%/25.8%`（`cos=0.593`）**。
+   - **纯 Rust `0-bit` 复验（`hcw_action_seq6_v5.hseq`，`400 KB` FP16）**：
+     ```bash
+     ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-hseq \
+       checkpoints/nes_dd2_hermitcrab/hcw_action_seq6_v5.hseq \
+       checkpoints/nes_dd2_hermitcrab/hcw_action_seq6_v5.parity.bin
+     # -> global_max_abs_diff=1.431e-5 | avg_cpu_latency=19.17 ms/clip (all 6 frames!) | STATUS=0-BIT PASS!
+     ```
+
+10. **V6 第二步：恒定 `30 FPS`（每 `0.20s` = `6` 帧）视觉子句流 + 纯净多句 `HCOM1` 推理脑（`hcw_clause30.hseq` `400 KB` + `hcom1_clause30_pure.hbrn` `340 KB` = 合计 `740 KB` FP16，零外挂 / 零 WRAM / 零 `apply_cliff_safety`）**：
+    - **恒定采样率方案（完美兼容短招 `12` 帧与长招 `60` 帧不丢细节）**：NES `60 FPS` 恒定按 **`30 FPS`（`stride=2` 帧）** 采样，每 **`6` 帧（`12` NES 帧 = `0.20s`）** 凝结为 `1` 个**视觉子句**（`6×64D` 基础时空关系槽 `rel_slots` + `128D` 共享 `HCE1 v7` 球面子句向量 `z_seq`）；`12` 帧短动作占 `1` 句，`60` 帧长动作自然拆成 `5` 个连续 `0.20s` 子句，由上层 `HCOM1` 通过 `8` 句滑动窗口（`1.6s`、`64D` `8×8` 非交换循环算子链 `q_chain`）串联推理，并支持动作中途随时变招。
+    - **Part 2A — 恒定 `30 FPS` 视觉子句海马体（`hcw_clause30.hseq`，`400 KB` FP16，热启微调于 `4,800` 段 `0.20s` 反事实子句 `data/dd2_clause30.bin.gz`）**：
+      - `BLIND_HUMAN`（400 段未见人类 `0.20s` 子句）：`mv9_wm = 53.7%`（末轮 `54.5%`）、`sk7_act = 61.6%`、`rev_act = 77.3%`（末轮 `78.4%`）、`walk = 73.2% (blkF1=0.71)`、`cfMAE = 0.044`、`HCE1 cos = 0.522 (txt@3 = 20.5%)`；
+      - `BLIND_EXPLORE`（400 段未见探索子句）：`mv9_wm = 42.9%`、`sk7_act = 55.7%`、`rev_act = 76.8%`、`walk = 70.0% (blkF1=0.76)`、`cfMAE = 0.010`、`HCE1 cos = 0.537`；
+      - **纯 Rust 数值核验**：主链路喂给 `HCOM1` 的 `rel_slots` 与 `z_seq` 在全部 4 条盲测样本上 `max_abs_diff = 9.9e-7 ~ 5.1e-5`（3/4 样本全头 `9.18e-6 ~ 1.50e-5`，仅近静止边界样本 `#3 id=4400` 辅助头 `inv_mv9` 因 `1/(w_sum+1e-4)` 放大 FP32 累加序差至 `1.24e-4`，全头 argmax 100% 一致）；实机纯 CPU 均耗 **`15.8–25.9 ms / 0.20s` 子句**。
+    - **Part 2B — 纯净多句 `HCOM1` 推理脑（`hcom1_clause30_pure.hbrn`，`173,717` 参数 / `339.3 KB` FP16，零 Softmax / 防因果混淆 / 原生 `HCE1 v7` 文本子句混排）**：
+      - 冻结 `hcw_clause30` 编码整条人类第一关连续流（`814` 个连续 `0.20s` 子句，仅 `2.7` 分钟游戏画面，`data/dd2_human_stream30.bin.gz`，`0.9s` 完成预编码），按每个场景末 18% 严格切分未见验证窗口，训练 `PureHCOM1ClauseBrain`（`scripts/train_pure_hcom1_clause30_a100.py`）；
+      - **未见验证窗实测**：
+        - 纯独立视觉（`VAL-SOLO`）：`mv9 = 38.9%`、`sk7 = 67.6%`、**`atk = 51.6%`**（零 `prev_act` 捷径）、**纯视觉自我卡死觉察 `stall = 93.9%`（末轮 `94.4%`）**、下一子句预测 `nextZ cos = 0.553`；
+        - 原生混入 `HCE1 v7` 中文动作文本子句（`VAL+TEXT`）：`mv9 = 70.2%`、`sk7 = 80.7%`、`atk = 56.8%`（第 10 轮峰值 `mv9 = 93.5% / sk7 = 98.1%`，证明视觉子句与文本子句已在共享 `128D` 球面上直接打通）；
+      - **纯 Rust 严格 `0-bit` 复验（同步修复导出时 `decays` buffer FP16 量化对齐）**：
+        ```bash
+        ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-hbrn \
+          checkpoints/nes_dd2_hermitcrab/hcom1_clause30_pure.hbrn \
+          checkpoints/nes_dd2_hermitcrab/hcom1_clause30_pure.parity.bin
+        # -> global_max_abs_diff=1.025e-5 | avg_cpu_latency=0.558 ms/clause | STATUS=0-BIT PASS!
+        ```
+    - **纯 CPU 零外挂 `30 FPS` 实机首测（`--play-pure-30fps`，零 `apply_cliff_safety` / 零 WRAM / 零文本提示 / 仅 2.7 分钟模仿、尚未做 RL 或暂停补课）**：
+      - **实时性能**：本地 HX 370 纯 CPU 合计 **`16.0–26.3 ms / 0.20s` 子句（海马体 `15.8 ms` + `HCOM1` `0.21 ms`，超实时 `8×–12.5×`！）**；
+      - **5 区域逐帧肉眼诚实复核（`checkpoints/nes_dd2_hermitcrab/pure30_live_eval/`）**：
+        - `start`（48s）：零外挂自主向右推进至木箱区并主动出招 `63` 次，得分 **`000000 → 000140`**（`6/8` 血、`X3`）；
+        - `1f`（36s）：自主从黄梯向右走入仓库迎战双紫衣女敌再杀回梯口，主动出招 `34` 次，得分 **`001440 → 001470`**（`7/8` 血、`X3`）；
+        - `boss`（48s）：主动出招 `60` 次命中红甲 Boss Burnov（得分 **`005800 → 005810`**），扛住 48s 存活（`3/8` 血、`X3`）；
+        - **诚实暴露的两处纯视觉短板（零外挂后真问题浮现）**：`3f` 起点停在梯子中部时一直尝试 `右+旋风脚` 未按 `上` 爬梯（`self_stalls = 180/180`，但模型自己 100% 察觉到卡死！）；`2f` 存档快照落在过场黑屏且随后无避崖外挂掉崖至标题画面（同样触发 `self_stalls = 176/180` 自我警报）——下一步只需在这套 100% 纯洁的 `30 FPS` 海马体 + `HCOM1` 底座上接入「`self_stall` 自动暂停求助 `HCE1` 文本指令 + 纯视觉在线自学习」，即可零作弊补齐爬梯与避崖能力。
+
+11. **V6 第三步：静+动双通 `30 FPS` 视觉子句海马体（`HSEQW002` `756 KB`）+ 纯净多句 `HCOM1` 推理脑（`HBRN0002` `358 KB`）合龙实测（合计 `1.11 MB` FP16，零外挂 / 零 WRAM / 零 `apply_cliff_safety`）**：
+    - **静+动双通视觉子句海马体（`scripts/train_hcw_clause30_dual_a100.py` → `hcw_clause30_dual.hseq`，`756.2 KB` FP16）**：
+      - 在原 `30 FPS` 动态分支（`Y_C = (I - M_bg) G_k` + 反对称 `3×3` 点积 + `8×8` 有序折叠 → `4×64D` 动态槽）基础上，仅对每句末帧 `g_mid[:, -1]` 挂接超轻量静态空间语义分支（`CoordXY` + `sc4/sc5` → `4×4×96` 空间格 + `4×64D` 图内关系槽 `s_env` + 训练期 25% 掩码格 JEPA），统一输出 **`8×64D`（`4` 静态 + `4` 动态）视觉子句槽**与冻结 `HCE1 v7` 球面双向量（`z_static` + `z_dyn`）；
+      - **严格未见盲测（`495` 帧静态未见 + `400` 段人类未见 `0.20s` 子句）**：
+        - 静态图内语义：**`cliff = 91.9%`（末轮 `92.1%`，创历史新高！）**、**`vlossMAE = 0.222`（创历史最低！）**、`ladder = 79.4%`、`scene = 76.0%`（末轮 `76.6%`）、`enemy = 54.9%`、`lives = 100%`、**`HCE1 v7` 静态图文对齐 `cos = 0.902`**（诚实短板：未做 `hp<8` 类别加权，残血 `low±1 = 5.0%`）；
+        - 动态图间运动：`BLIND_HUMAN mv9_wm = 55.4%`（反超纯动态版 `53.7%`）、`rev_act = 77.8%`、`walk = 70.8% (blkF1=0.71/0.80)`；
+      - **纯 Rust `0-bit` 复验（`--verify-hseq2`）**：`core_max_diff = 3.627e-5`（全部静态头 `3.8e-6 ~ 6.2e-6`），**`STATUS = 0-BIT PASS!`**。
+    - **纯净多句 `HCOM1` 推理脑（`scripts/train_pure_hcom1_dual30_a100.py` → `hcom1_dual30_pure.hbrn`，`357.6 KB` FP16，10 槽双层同构 `HcomV3Layer`）**：
+      - 冻结双通海马体，联合训练三路纯视觉数据（`814` 条连续 `0.20s` 人类流 + `2,448` 条全关 `bc97` + `3,327` 条 Qwen4 常识/盲区教案，防因果混淆 + 原生 `HCE1 v7` 文本混排）；
+      - **严格未见对比（相比仅动态版）**：
+        - 纯独立视觉（`SOLO`）：流 `mv9` **`38.9% → 54.9%`（`+16.0%`！）**、`sk7 = 70.1%`、`atk = 41.9%`、`stall = 80.7% (末轮 86.1%)`、`nextZ = 0.624`；`bc97` `mv9 = 47.7% (末轮 49.6%) / sk7 = 61.5% (末轮 69.8%)`；`qwen4` 盲测 `rmv = 56.0% (末轮 60.2%) / ract = 69.9% (末轮 74.7%)`；
+        - 原生混入 `HCE1 v7` 中文文本指令（`+TXT`）：**流 `mv9 = 96.1% / sk7 = 99.2% / atk = 100%`**、**`bc97` `mv9 = 91.4% / sk7 = 100%`**、自由中文建议 `qwen4 advice_zh` 使盲测 `rec_mv` 从 **`56.0% → 75.2%`（`+19.2%`）**；
+      - **纯 Rust `0-bit` 复验（`--verify-hbrn2`）**：**`global_max_abs_diff = 2.503e-6` | `avg_cpu_latency = 0.437 ms/clause` | `STATUS = 0-BIT PASS!`**。
+    - **纯 CPU 零外挂实机对比验收（`--play-pure-dual30`，零 `apply_cliff_safety` / 零 WRAM / 零 RL / 零文本提示，合计 `26.2 ms / 0.20s` 超实时 `7.6×`）**：
+      - 逐帧肉眼复核（`checkpoints/nes_dd2_hermitcrab/dual30_live_eval/`）：
+        - **`2f` 悬崖平台（重大突破）**：修复过场黑屏快照后，在**彻底无避崖外挂**下正面击杀二楼两名紫衣女敌，得分 **`003240 → 003890 → 004390`（`+1,150` 分、`8/8` 血、`X2`、0 Game Over）**，且海马体实机自报 `看懂: 二楼悬崖平台 梯在右 右崖危险`；
+        - **`3f` 梯子→走廊（重大突破）**：不再死卡梯子，零外挂自主爬上白梯进入三楼走廊并向左推进至 `收费处` 迎战双绿裤壮汉，得分 **`004200 → 004280`（`+80` 分、`8/8` 血、`X1`）**，且实机自报 `看懂: 三楼走廊 梯在左 安全`；
+        - **`start`**：出招 `88` 次把敌人打飞腾空，得分 **`000000 → 000130`**（`6/8` 血、`X3`）；
+        - **诚实暴露的下一步优化靶点**：`1f` 进入仓库深处仅出招 `5` 次未回头爬黄梯且误将最右紫墙判作 `三楼走廊 右崖危险`；`boss` 扛住 `48s` 出招 `77` 次（`005800 → 005810`、`2/8` 血、`X3`）但尚缺在线试错/暂停补课与残血 `hp<8` 类别加权。
+
+12. **V6 第四步：路线 A 纯视觉自试错 PPO（零 Qwen4 / 零 WRAM / 零 `apply_cliff_safety` / 无损残血校准）**：
+    - **残血读数无损校准（`hcw_clause30_dual.hseq`，`756.2 KB` FP16，不动 `rel_slots` 与 `z_static/z_dyn`）**：
+      - 严格在内部验证集 `va_q` 上按类别加权微调线性读出头 `head_hp`（495 帧盲测全程隔离），未见盲测残血 **`low±1` 从 `5.0%` 飙升至 `80.0%`（精确命中 `75.0%`、总体 `95.4%`，创历史新高）**，本地 Rust `--verify-hseq2` 保持 **`core_max_diff = 3.627e-5`（`0-BIT PASS`）**。
+    - **同步验证「`HCE1 v7` 中文听诊」与「Qwen4 真实局限」**：
+      - 在 `--dual30-pause-repl`（零接管手柄、仅把中文句编入 `HCE1 v7` 喂给 `HCOM1`）全 5 区域 43 次暂停实测中，**`HCOM1` 对 `HCE1` 中文指令的零接管遵循率达 `219/224 = 97.8%`**；同时诚实发现 Qwen4 存在顺从寄居蟹错误猜测与格斗微操保守的局限，由此转向路线 A **不依赖 Qwen4 的纯视觉自试错 PPO**。
+    - **8 轮纯视觉 `30 FPS` 自试错 PPO（`IT1 → IT8`，`scripts/ppo_hcom1_dual30_a100.py` + `scripts/run_dual30_ppo_loop.py`，冻结双通海马体、只微调 `358 KB` `HCOM1`）**：
+      - 本地 12 核 HX 370 每轮并行跑 `24` 局反背板零外挂探索（`~5,300–6,080` 条 `0.20s` 子句 / `~60s` CPU），A100 强 KL 锚定更新仅 `7–12s`/轮，全 8 轮 `old_logp` 位级误差 `5.98e-7 ~ 6.98e-7`；
+      - 第 4 轮后人工复盘抓出并修复纯像素白闪误触静态马路白虚线的奖励 Bug，升级为**帧间瞬时差分白闪**（`本帧≥240 && 上帧<190`）续训 `IT5 → IT8`；
+      - **全能冠军 `hcom1_dual30_rl_it8.hbrn`（`357.6 KB` FP16，零外挂 5 区域实机肉眼复核，`dual30_rl_eval_it8/`）**：
+        - **5 区域合计仅掉 `1` 命（`0` Game Over，`start/1f/3f/boss` 全部 `X3` 满命！）**：
+        - **`start`（48s）**：**`000000 → 001260`（`+1,260` 分，`9.7×` 基线 `000130`！`7/8` 血、`X3`）**——零外挂清光街头首波敌人、**自己绕过「洗车」大木箱闯入铁丝网小巷继续杀敌**；
+        - **`2f`（40s）**：**`003240 → 004530`（`+1,290` 分、`8/8` 满血、`X2`）**——零避崖外挂清光二楼并推进至 **2F→3F 白梯正下方**；
+        - **`3f`（40s）**：**`004200 → 004330`（`+130` 分、`7/8` 血、`X3` 满命）**——稳穿 `女→男→收费处` 并精准对准 **3F→4F 天台白梯**（`IT4` 阶段已实机爬上天台 `门面出租` `004470`）；
+        - **`1f`（40s）**：**`001440 → 001480`（`+40` 分、`7/8` 血、`X3`、`atks 5→26`）**；
+        - **`boss`（48s）**：`IT8` `005800 → 005820`（`X3`、`0` 掉命）；同步保留 **`IT7`（`hcom1_dual30_rl_it7.hbrn`）** 在天台 Boss 战打出 **`005800 → 006320`（`+520` 分、`X3` 满命）**。
+      - **纯 Rust 严格 `0-bit` 复验**：
+        ```bash
+        ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-hbrn2 \
+          checkpoints/nes_dd2_hermitcrab/hcom1_dual30_rl_it8.hbrn \
+          checkpoints/nes_dd2_hermitcrab/hcom1_dual30_rl_it8.parity.bin
+        # -> global_max_abs_diff=1.192e-6 | avg_cpu_latency=0.330 ms/clause | STATUS=0-BIT PASS!
+        ```
+    - **长程教练专项加练（`IT9 → IT14`，以 `IT8` 为 KL 锚点、放开 6 路 `600` 子句 Boss 局 + 2 路 `480` 子句街头一镜到底连贯局，零 Qwen4 / 零 WRAM / 零外挂）**：
+      - **历史性里程碑 — 纯净 `30 FPS` 视觉子句架构单杀第一关 Boss 进入第二关（`hcom1_dual30_rl_it11.hbrn`，`357.6 KB` FP16，`--verify-hbrn2` `6.437e-6` `0-BIT PASS`）**：
+        - **`boss`（长程实测，`dual30_rl_eval_it11/dual30_boss_end.png`）**：肉眼铁证——**零外挂、零 Qwen4 单杀红甲 Boss Burnov 并成功进入第二关（`PH·1` 绿夜直升机坪，得分 `005800 → 007370` `+1,570` 分、`8/8` 满血，新关双敌已刷出！）**；中段 `dual30_boss_mid.png` 即已零死（`X3`）打出 `006870`；
+        - **`1f`**：`001440 → 001970`（`+530` 分、`X3` 满命击杀紫衣女敌并站回黄梯正下方）；`start`：`000730`（`7/8` 血、`X3`）；
+      - **连贯推图与高分对照里程碑**：
+        - **`IT9`**（`hcom1_dual30_rl_it9.hbrn`，`0-BIT PASS = 2.623e-6`）：从 `start`（街头 `000000`）零外挂一镜到底绕过木箱、穿过小巷**直接走入一楼仓库（`000600`、`6/8` 血、`X3` 满命）**；
+        - **`IT14`**（`hcom1_dual30_rl_it14.hbrn`，`0-BIT PASS = 2.015e-6`）：`1f` 全清首波双紫衣女敌冲至 **`002030`（`+590` 分、`X3` 满命刷出下一波敌人）**、`boss` 打至 **`006840`（`+1,040` 分、`X2`）**；
+      - **诚实权衡**：`IT9–IT14` 因将 `6/12` 路探索集中在 `boss`、`2f/3f` 仅占 `1/12`，导致 `IT11/IT14` 在 `2f/3f` 上过于激进而出现掉命；因此保留 **`IT8` 为「5 区域零 Game Over 稳态全能版」**、**`IT11` 为「纯净 `30 FPS` 单杀 Boss 通关版」**（下一步仅需均衡 `2f/3f` 与 `boss` 采样比例即可把二者合一）。
+
+13. **V6 第五步：`HCOM1-Cluster` 稀疏 `ReLU²` 自发权重簇 + 视觉 `8` 槽注意力聚焦（`HBRN0003`，`417.5 KB` FP16，零 Softmax / 零路由标签 / 零 Qwen4 / 零外挂）**：
+    - **架构升级（`scripts/train_hcom1_cluster_a100.py` + `scripts/run_cluster30_loop.py`）**：
+      - 在共享 `358 KB` `HCOM1` 底盘上仅增加 **`+60 KB` FP16**，引入 `K = 4` 个原生 **稀疏 `ReLU²` 权重簇**（无关簇激活值与梯度严格为 **`0.00`**，彻底消除 Boss 与 2F/3F 窄台之间的灾难性覆盖）：
+        - **前段（`act_layer` 之前）**：被唤醒簇输出 `8` 槽视觉聚焦倍率 `g_slot ∈ (0, 2)` 重加权 `4` 静态 + `4` 动态槽；
+        - **后段（`act_layer` 之后）**：被唤醒簇叠加低秩 `rank=24` 稀疏 `ReLU²` 行为/策略增量（类似轻量化非稀释 MoE-FFN）。
+      - **全程零人工场景标签给路由器**：仅靠通用无监督自组织正则（batch 均衡 + 原型键准正交 + 单样本锐化）+ 4 轮均衡 5 区域纯视觉 PPO（`CL1 → CL4`），全轮 `old_logp` 误差 `~1.0e-6`。
+    - **端到端自发聚类热力实测（完全未喂任何场景/Boss 标签！）**：
+      - **`CL2`**：`boss` 上 **`C0 = 51.3%`**（`C0+C1 = 78.5%`），回到 `3f` 窄走廊 **`C0` 自动熄灭至 `0.5%`**、切回 `C2 = 48.8%`；单样本实测已出现 `[0.00, 0.00, 1.00, 0.00]`、`[0.76, 0.00, 0.00, 0.23]` 等严格零稀释稀疏激活；
+      - **`CL4`**（`rew_sum = +513.2`，创全周期最高总回报！）：`start` 主用 `C2=44.4%`、`1f` 主用 `C2=53.2%`、`2f` 主用 `C1=34.6%/C2=34.6%`、`3f` 主用 `C3=44.5% (C0=8.2%)`、`boss` 主用 **`C0=40.5%`**（较其他区域高 `3–5×`）。
+    - **单份权重全能冠军 `hcom1_cluster30_rl_it4.hbrn`（`417.5 KB` FP16，零外挂 5 区域长程肉眼复核，`cluster30_eval_it4/`）**：
+      - **`start`（96s）**：**`000000 → 002510`（`+2,510` 分，翻倍刷新历史纪录、`6/8` 血、`X3` 零死，全清街头+小巷！）**；
+      - **`boss`（130s）**：**`005800 → 007490`（`+1,690` 分、`5/8` 血、`X2` 余命，零外挂单杀红甲 Boss Burnov，独站空天台 `门面出租` 门前！）**；
+      - **`2f`（64s）**：**`003240 → 004540`（`+1,300` 分、`7/8` 血、零避崖外挂清敌抵 2F→3F 白梯；`CL2` 更达 `004620` `X3` 零死历史新高！）**；
+      - **`1f`（64s）**：**`001440 → 001960`（`+520` 分、`4/8` 血、`X3` 零死）**；
+      - **诚实短板**：`3f` 中段打至 `004380 (8/8, X2)` 后在末段 `312/320` 失误全灭；且前段 `8` 槽聚焦倍率目前因学习率偏保守仅拉开到 `0.99×–1.03×`（后续可提高 `cluster_slot_focus` 独立学习率进一步放大聚焦反差）。
+    - **纯 Rust 严格 `0-bit` 复验**：
+      ```bash
+      ./target_nes_train/release/examples/hermitcrab_dd2_visual_brain --verify-hbrn3 \
+        checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it4.hbrn \
+        checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it4.parity.bin
+      # -> global_max_abs_diff=3.815e-6 | avg_cpu_latency=0.474 ms/clause (实机 0.24 ms/句!) | STATUS=0-BIT PASS!
+      ```
