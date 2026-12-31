@@ -86,20 +86,23 @@ def main():
     ap.add_argument("--vbin", default=r"target_nes_train\release\examples\hermitcrab_dd2_visual_brain.exe")
     ap.add_argument("--rom", default=r"D:\enterpriseProject\nesRoms\roms\双截龙2 - 复仇 (简)")
     ap.add_argument("--qarec", default=r"data\nes_traces\double_dragon_full_02.qarec")
-    ap.add_argument("--hseq2", default=r"checkpoints\nes_dd2_hermitcrab\hcw_clause30_dual.hseq")
-    ap.add_argument("--start-round", type=int, default=39)
+    ap.add_argument("--hseq2", default=r"checkpoints\nes_dd2_hermitcrab\hcw_clause30_v3.hseq")
+    ap.add_argument("--start-round", type=int, default=141)
     ap.add_argument("--rounds", type=int, default=8)
-    ap.add_argument("--init-hbrn", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it38.hbrn")
-    ap.add_argument("--init-pt", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it38.pt")
-    ap.add_argument("--ref-pt", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it34.pt")
+    ap.add_argument("--init-hbrn", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it138.hbrn")
+    ap.add_argument("--init-pt", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it138.pt")
+    ap.add_argument("--ref-pt", default=r"checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it138.pt")
     ap.add_argument("--parity-ref", default="checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_v0.parity.bin")
-    ap.add_argument("--temp", type=float, default=0.60)
-    ap.add_argument("--lr", type=float, default=1.8e-4)
-    ap.add_argument("--kl-coef", type=float, default=0.095)
+    ap.add_argument("--temp", type=float, default=0.44)
+    ap.add_argument("--lr", type=float, default=1.2e-4)
+    ap.add_argument("--kl-coef", type=float, default=0.07)
+    ap.add_argument("--ent-coef", type=float, default=0.004)
+    ap.add_argument("--max-eval-clauses", type=int, default=2400)
     ap.add_argument("--ref-uses-a16", action="store_true")
-    ap.add_argument("--cs-bin", default=r"data\stage1_master_v4_cs.bin")
-    ap.add_argument("--cs-weight", type=float, default=0.22)
-    ap.add_argument("--cs-decay", type=float, default=0.72)
+    ap.add_argument("--cs-bin", default=r"data\stage1_master_v12_eyev3_cs.bin")
+    ap.add_argument("--reuse-cs", action="store_true", help="Use cs-bin already present on remote 201 without re-uploading")
+    ap.add_argument("--cs-weight", type=float, default=0.04)
+    ap.add_argument("--cs-decay", type=float, default=0.68)
     args = ap.parse_args()
 
     pw = os.environ.get("HC_201_PASS", "")
@@ -119,10 +122,13 @@ def main():
             rem.put(args.ref_pt, ref_pt_rel)
 
         cs_rel = ""
-        if args.cs_bin and args.cs_weight > 0.0 and Path(args.cs_bin).exists():
+        if args.cs_bin and args.cs_weight > 0.0:
             cs_rel = f"data/{Path(args.cs_bin).name}"
-            print(f"[SYNC] Uploading {args.cs_bin} -> {cs_rel}...", flush=True)
-            rem.put(args.cs_bin, cs_rel)
+            if not args.reuse_cs and Path(args.cs_bin).exists():
+                print(f"[SYNC] Uploading {args.cs_bin} -> {cs_rel}...", flush=True)
+                rem.put(args.cs_bin, cs_rel)
+            elif args.reuse_cs:
+                print(f"[SYNC] Reusing remote {cs_rel} on {args.host}", flush=True)
 
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
@@ -146,7 +152,7 @@ def main():
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
                 f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} "
-                f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} "
+                f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )
             rem.run(rcmd, timeout=240)
@@ -161,7 +167,7 @@ def main():
 
             if it % 2 == 0 or it == args.start_round + args.rounds - 1:
                 s1_dir = f"checkpoints/nes_dd2_hermitcrab/s1_clear_cl{it}"
-                res = subprocess.run([args.vbin, "--eval-stage1-clear", args.rom, args.qarec, args.hseq2, next_hbrn_rel, s1_dir], capture_output=True, text=True, check=True)
+                res = subprocess.run([args.vbin, "--eval-stage1-clear", args.rom, args.qarec, args.hseq2, next_hbrn_rel, s1_dir, str(args.max_eval_clauses)], capture_output=True, text=True, check=True)
                 print(res.stdout, flush=True)
                 m = re.search(r"perturbation_resistant_clears=(\d+)/3", res.stdout)
                 if m and int(m.group(1)) >= 3:

@@ -1,6 +1,8 @@
 # HermitCrab 纯文本智能 RAG + 64D/8×8 算子推理层蒸馏进度与交接文档
 
-> **双截龙 2 · 纯视觉 `30-FPS` 双通道海马体 + 稀疏 `ReLU²` 权重簇大脑（`CL1 → CL36`）最新交接**：[HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md](HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md)（`1.17 MB` FP16 纯 CPU `0-BIT PASS`；`CL34` 达成 5 区 `0` Game Over + `523` 句单杀 Boss 进入第二关 `PH·1` 绿夜停机坪 `007860 8/8 X2`；`CL36` 从 `000000` 自主清穿 `1F` 折返爬至黄梯最顶格；4 个权重簇零标注自发分工 `boss C0` 最高 `77.7%`）。
+> **双截龙 2 · 最新交接（2026-12-31 · `Eye v3 HSEQW003` + `GramNestedV` + `EpisodicOutcomeMemory / HBRN0006` · `CL81 → CL140` + 回家续训指南）**：[HANDOFF_20261231_EYE_V3_LTM_CL140.md](HANDOFF_20261231_EYE_V3_LTM_CL140.md)（`Eye v3` `988.5 KB` 盲测梯 `98.0%` / 崖 `99.9%` / 敌 `73.5%`；`HBRN0006` `503.6 KB` 接入 128D+空间双键长记忆上下文与超线性 `ReLU²` 无效确信度彻底消除锁梯死锁；`CL131` 纯无监督创 `+2,009.7` 总回报；`CL138` 全 5 区零阵亡并以历史最快 **`283` 句（`56.6s`）`8/8 X3` 零死单杀 Boss 进第二关 `PH·1`**；`CL122_ltm0` 零样本从 `000000` 自主满血连打至三楼「男/女」走廊；全部 `0-BIT PASS`）。
+
+> **双截龙 2 · 纯视觉 `30-FPS` 双通道海马体 + 稀疏 `ReLU²` 权重簇大脑（`CL1 → CL36`）交接**：[HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md](HANDOFF_20261230_DD2_CLUSTER30_STAGE1.md)（`CL37 → CL80` 见 [HANDOFF_20261230_DD2_HBRN0004_CL37_CL80.md](HANDOFF_20261230_DD2_HBRN0004_CL37_CL80.md)）。
 
 > **双截龙 2 · 第十一轮历史失效门**：[训练与复验](HERMITCRAB_DD2_SEQUENCE_TRAINING.md)。失效加权选择器留出 F1 0.65421，低于第十轮 0.65469；突发与血条变化未改善，保留原策略。
 
@@ -356,3 +358,14 @@ $exe = "d:\project\bert-simple\hermitcrab_rs\target\release\hermitcrab_memory_en
           checkpoints\nes_dd2_hermitcrab\hcom1_cluster30_rl_it78.parity.bin
         # -> global_max_abs_diff=2.861e-6 | avg_cpu_latency=0.178 ms/clause | STATUS=0-BIT PASS!
         ```
+
+15. **V6 第七步：`Eye v3 (HSEQW003)` + `GramNestedV (HBRN0005)` + `EpisodicOutcomeMemory` 长记忆上下文（`HBRN0006` · `CL81 → CL140`，详见 [HANDOFF_20261231_EYE_V3_LTM_CL140.md](HANDOFF_20261231_EYE_V3_LTM_CL140.md)）**：
+    - **`GramNestedV`（`scripts/bench_v_conflict_nested_v.py` + `HBRN0005`）**：零 Softmax 有符号调和交集 $e_B = A \cap C$ 与补集 $e_D = (A \cup C)\setminus B$ 写入 $V$ 池（1-hop `100% / +0.995`，2-hop `+0.934`，旋转 $O(64)$ `+0.874`）；
+    - **`HCW-Clause30 v3` 对象槽位视觉海马体（`HSEQW003`，`988.5 KB` FP16，`scripts/train_hcw_clause30_v3_a100.py`）**：`15×16 ReLU²` 4 对象槽定位（`Self / NearestEnemy / Ladder / Cliff`），严格独立局盲测 `BLIND_OBJ`（901 帧）达 `scene=92.7%` / **`ladder=98.0%`** / **`cliff=99.9%`** / `enemy=73.5%` / `hp low±1=89.1%`，原冻结 `BLIND_QWEN` 敌人定位暴涨 `52.3% → 63.8% (+11.5%)`，Rust `--verify-hseq2` `core_max_diff = 2.240e-5`（`0-BIT PASS`）；
+    - **`EpisodicOutcomeMemory` + `HBRN0006`（`503.6 KB` FP16）**：256 节点光照不变空间指纹 `room_sig[576]` + 语义 `z_static[128]` 双键情景得失账本 + 第 14 槽 `ROLE_HISTORY_DONE` + 超线性 `ReLU²` 无效确信度 `ltm_bad + 0.35*ReLU(ltm_bad-2.0)²` + 40 句零进展回溯审计（`HRLD3003`），彻底消灭 `2F→3F` 锁梯死锁（`CL136/138/140` 全部 `0/3` 死锁）；
+    - **截屏实测里程碑（全部 `0-BIT PASS < 1.5e-5`）**：
+      - **`CL122_ltm0`**：零样本从起点 `000000` 自主连打至 **3F「男/女」走廊（`003540 8/8 满血`）**；
+      - **`CL131`**（纯无监督 `cs_w=0.000`）：rollout 总回报首次破两千达 **`+2,009.7`**（废步降 67% 至 `708`、`MAJOR_FLOORS=52`、`STAGE2_CLEARS=1`）；
+      - **`CL138`**（`0-BIT PASS = 5.722e-6`，`0.316 ms` CPU）：全 5 区零阵亡（`2F=004970 8/8`、`3F=004340 8/8` 抵天台梯口）+ **历史最快 `283` 句（`56.6s`）`8/8 X3` 零死单杀 Boss 进第二关 `PH·1`（`006920`）**；
+      - **`CL140`**（纯无监督 `cs_w=0.000` 末轮，`0-BIT PASS = 1.001e-5`）：`3/3` `MAJOR_FLOORS=5` 零死锁。
+    - **回家续训（`CL141 → CL148`）**：见 [HANDOFF_20261231_EYE_V3_LTM_CL140.md](HANDOFF_20261231_EYE_V3_LTM_CL140.md) 第 4 节一键 Windows/Linux 复验与远端 A100 续训命令。

@@ -60,20 +60,26 @@ def main():
     ap.add_argument("--temp", type=float, default=0.60)
     ap.add_argument("--lr", type=float, default=2.6e-4)
     ap.add_argument("--kl-coef", type=float, default=0.09)
+    ap.add_argument("--ent-coef", type=float, default=0.015)
+    ap.add_argument("--ref-uses-a16", action="store_true")
     ap.add_argument("--cs-bin", default="")
+    ap.add_argument("--reuse-cs", action="store_true")
     ap.add_argument("--boss-anchor-hbrn", default="")
     ap.add_argument("--cs-weight", type=float, default=0.0)
     ap.add_argument("--cs-decay", type=float, default=0.72)
     ap.add_argument("--skip-baseline", action="store_true")
     args = ap.parse_args()
 
-    run_pty(["scp", "-o", "StrictHostKeyChecking=no", "scripts/train_hcom1_cluster_a100.py", "root@10.10.10.201:/root/hermitCrab_v2/scripts/"])
+    run_pty(["scp", "-o", "StrictHostKeyChecking=no", "scripts/ppo_hcom1_dual30_a100.py", "scripts/train_hcom1_cluster_a100.py", "root@10.10.10.201:/root/hermitCrab_v2/scripts/"])
+    run_pty(["scp", "-o", "StrictHostKeyChecking=no", args.init_pt, "root@10.10.10.201:/root/hermitCrab_v2/checkpoints/nes_dd2_hermitcrab/"])
+    if os.path.abspath(args.ref_pt) != os.path.abspath(args.init_pt):
+        run_pty(["scp", "-o", "StrictHostKeyChecking=no", args.ref_pt, "root@10.10.10.201:/root/hermitCrab_v2/checkpoints/nes_dd2_hermitcrab/"])
 
     cur_hbrn = args.init_hbrn
-    cur_pt = args.init_pt
-    ref_pt = args.ref_pt
+    cur_pt = f"checkpoints/nes_dd2_hermitcrab/{os.path.basename(args.init_pt)}"
+    ref_pt = f"checkpoints/nes_dd2_hermitcrab/{os.path.basename(args.ref_pt)}"
 
-    if args.cs_bin and args.cs_weight > 0.0:
+    if args.cs_bin and args.cs_weight > 0.0 and not args.reuse_cs:
         print(f"\n=== EXPORTING VERIFIED LADDER-RECOVERY + SELFPLAY-BOSS PACK -> {args.cs_bin} ===", flush=True)
         ecmd = [args.vbin, "--export-ladder-cs", args.rom, args.qarec, args.hseq2, cur_hbrn, args.cs_bin]
         if args.boss_anchor_hbrn:
@@ -92,23 +98,25 @@ def main():
         eff_cs_w = 0.0 if (args.rounds >= 4 and idx >= args.rounds - 2) else cs_w
         print(f"\n==================== STAGE-1 CLEAR PPO ROUND CL{it} (cs_w={eff_cs_w:.3f}) ====================", flush=True)
         tp = f"data/cluster30_s1_it{it}.bin"
-        subprocess.run([args.vbin, "--rollout-cluster30-rl", args.rom, args.qarec, args.hseq2, cur_hbrn, tp, str(300 + it), str(args.temp)], check=True)
+        subprocess.run([args.vbin, "--rollout-cluster30-rl", args.rom, args.qarec, args.hseq2, cur_hbrn, tp, str(500 + it), str(args.temp)], check=True)
         run_pty(["scp", "-o", "StrictHostKeyChecking=no", tp, "root@10.10.10.201:/root/hermitCrab_v2/data/"])
         next_pt = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.pt"
         next_hbrn = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.hbrn"
         cs_flag = f"--cs-traj data/{os.path.basename(args.cs_bin)} --cs-weight {eff_cs_w:.4f}" if (args.cs_bin and eff_cs_w > 0.0) else ""
+        ref_a16_flag = "--ref-uses-a16" if args.ref_uses_a16 else ""
         cmd = (
             f"cd /root/hermitCrab_v2 && CUDA_VISIBLE_DEVICES=1 python3 -u scripts/train_hcom1_cluster_a100.py "
-            f"--mode ppo --init-pt {cur_pt} --ref-pt {ref_pt} --traj {tp} {cs_flag} "
-            f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} "
+            f"--mode ppo --init-pt {cur_pt} --ref-pt {ref_pt} {ref_a16_flag} --traj {tp} {cs_flag} "
+            f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
             f"--parity-ref checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_v0.parity.bin "
-            f"--out-pt {next_pt} --out-hbrn {next_hbrn}"
+            f"--out-pt {next_pt} --out-hbrn {next_hbrn} --seed {42 + it}"
         )
         run_pty(["ssh", "-o", "StrictHostKeyChecking=no", "root@10.10.10.201", cmd], timeout=240)
         run_pty([
             "scp", "-o", "StrictHostKeyChecking=no",
             f"root@10.10.10.201:/root/hermitCrab_v2/{next_hbrn}",
             f"root@10.10.10.201:/root/hermitCrab_v2/{next_hbrn.replace('.hbrn', '.parity.bin')}",
+            f"root@10.10.10.201:/root/hermitCrab_v2/{next_pt}",
             "checkpoints/nes_dd2_hermitcrab/",
         ])
         subprocess.run([args.vbin, "--verify-hbrn3", next_hbrn, next_hbrn.replace(".hbrn", ".parity.bin")], check=True)
@@ -119,7 +127,7 @@ def main():
 
         if it % 2 == 0 or it == args.start_round + args.rounds - 1:
             s1_dir = f"checkpoints/nes_dd2_hermitcrab/s1_clear_cl{it}"
-            res = subprocess.run([args.vbin, "--eval-stage1-clear", args.rom, args.qarec, args.hseq2, next_hbrn, s1_dir], capture_output=True, text=True, check=True)
+            res = subprocess.run([args.vbin, "--eval-stage1-clear", args.rom, args.qarec, args.hseq2, next_hbrn, s1_dir, "2400"], capture_output=True, text=True, check=True)
             print(res.stdout, flush=True)
             m = re.search(r"perturbation_resistant_clears=(\d+)/3", res.stdout)
             if m and int(m.group(1)) >= 3:

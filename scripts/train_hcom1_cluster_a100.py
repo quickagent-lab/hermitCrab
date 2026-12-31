@@ -37,12 +37,27 @@ from train_hcw_action_seq6 import D, SEM_DIM
 from ppo_hcom1_dual30_a100 import load_hrld30, compute_returns_adv
 
 N_SLOTS = 10
+N_V_SUB = 3
+N_ACT_SLOTS = N_SLOTS + N_V_SUB + 1  # 14: 8 visual + sem + hist + [e_B, e_D, e_pur] + s_ltm (ROLE_HISTORY_DONE long-memory context!)
 K_CLUSTERS = 4
 CLUSTER_RANK = 24
 
 
+def signed_harmonic_intersect(a: torch.Tensor, c: torch.Tensor, eps: float = 1e-4):
+    """Exact differentiable ZERO-Softmax signed intersection `a ∩ c` and V-complement `(a ∪ c) \\ (a ∩ c)`."""
+    ap, an = F.relu(a), F.relu(-a)
+    cp, cn = F.relu(c), F.relu(-c)
+    ip = (2.0 * ap * cp) / (ap + cp + eps)
+    in_ = (2.0 * an * cn) / (an + cn + eps)
+    z_inter = ip - in_
+    dp = F.relu(ap - ip) + F.relu(cp - ip)
+    dn = F.relu(an - in_) + F.relu(cn - in_)
+    z_diff = dp - dn
+    return z_inter, z_diff
+
+
 class PureHCOM1ClusterBrain(nn.Module):
-    """Pure Dual-Layer HCOM1 + K=4 Emergent Sparse ReLU^2 Weight Clusters & 8-Slot Focus (~417 KB FP16!)."""
+    """Pure Dual-Layer HCOM1 + K=4 Emergent Sparse ReLU^2 Weight Clusters + GramNestedV + Diagonal Habituation (`HBRN0005`, ~498 KB FP16!)."""
     def __init__(self, k_clusters: int = K_CLUSTERS, rank: int = CLUSTER_RANK):
         super().__init__()
         self.k_clusters = k_clusters
@@ -56,7 +71,7 @@ class PureHCOM1ClusterBrain(nn.Module):
         self.q_in_proj = nn.Linear(D, D)
         self.goal_init = nn.Parameter(torch.randn(1, D) * 0.15)
         self.think_layer = HcomV3Layer(n_slots=N_SLOTS)
-        self.act_layer = HcomV3Layer(n_slots=N_SLOTS)
+        self.act_layer = HcomV3Layer(n_slots=N_ACT_SLOTS)
 
         self.head_mv9 = nn.Linear(D * 2, 9)
         self.head_sk7 = nn.Linear(D * 2, 7)
@@ -101,10 +116,54 @@ class PureHCOM1ClusterBrain(nn.Module):
         for _i in range(7): hs_m[_i, 9 + _i] = 1.0
         self.register_buffer("hab_sk_mask", hs_m, persistent=False)
 
+        # Stage V: ZERO-Softmax GramNestedV V-Conflict Intersection (`A ∩ C -> B`) & Sub-Expressions Written Into V (HBRN0005, +80.5 KB FP16)
+        # Zero-loss warm-start from HBRN0004: `v_sub_gate = 0` and `v_sub_out = 0` => exact 0.0 diff at step 0!
+        self.v_basis_in = nn.Linear(D, D, bias=False)
+        self.v_basis_out = nn.Linear(D, D, bias=False)
+        nn.init.eye_(self.v_basis_in.weight)
+        nn.init.eye_(self.v_basis_out.weight)
+        self.v_q_gate = nn.Linear(D, D)
+        self.v_k_gate = nn.Linear(D, D)
+        self.v_repel_b = nn.Parameter(torch.tensor(0.0, dtype=torch.float32))
+        # Tiny non-zero init (0.06) breaks ReLU^2 zero-gradient saddle point while keeping CL78 warm-start nearly exact!
+        self.v_sub_gate = nn.Parameter(torch.full((N_V_SUB,), 0.06, dtype=torch.float32))
+        self.v_sub_out = nn.Linear(D * N_V_SUB, D * 2)
+        nn.init.zeros_(self.v_sub_out.weight)
+        nn.init.zeros_(self.v_sub_out.bias)
+        tri = torch.triu(torch.ones(8, 8, dtype=torch.bool), diagonal=1)
+        ti, tj = torch.where(tri)
+        self.register_buffer("v_pair_i", ti, persistent=False)
+        self.register_buffer("v_pair_j", tj, persistent=False)
+
+        # Stage LTM: First-Class Long-Memory Outcome Context (`HBRN0006`, +2.5 KB FP16)
+        # Integrates 128D S^{127} EpisodicOutcomeMemory (`ltm32 = [ltm_bad(16), ltm_good(16)]`) as:
+        #   1) 14th `ROLE_HISTORY_DONE` context slot into `act_layer`'s V bank (zero-init for clean warm-start)
+        #   2) Diagonal pitfall-avoidance (`ltm_neg <= 0`) & proven-action reinforcement (`ltm_pos >= 0`) gates
+        self.ltm_slot_proj = nn.Linear(32, D)
+        nn.init.zeros_(self.ltm_slot_proj.weight)
+        nn.init.zeros_(self.ltm_slot_proj.bias)
+        self.ltm_ctx_gate = nn.Parameter(torch.tensor(0.15, dtype=torch.float32))
+        self.ltm_neg_mv = nn.Linear(16, 9, bias=False)
+        self.ltm_neg_sk = nn.Linear(16, 7, bias=False)
+        self.ltm_pos_mv = nn.Linear(16, 9, bias=False)
+        self.ltm_pos_sk = nn.Linear(16, 7, bias=False)
+        with torch.no_grad():
+            self.ltm_neg_mv.weight.copy_(-0.90 * hm_m)
+            self.ltm_neg_sk.weight.copy_(-0.55 * hs_m)
+            self.ltm_pos_mv.weight.copy_(0.15 * hm_m)
+            self.ltm_pos_sk.weight.copy_(0.15 * hs_m)
+
     def eff_hab_weights(self):
         w_hm = -F.relu(-self.hab_mv.weight) * self.hab_mv_mask
         w_hs = -F.relu(-self.hab_sk.weight) * self.hab_sk_mask
         return w_hm, w_hs
+
+    def eff_ltm_weights(self):
+        w_ln_m = -F.relu(-self.ltm_neg_mv.weight) * self.hab_mv_mask
+        w_ln_s = -F.relu(-self.ltm_neg_sk.weight) * self.hab_sk_mask
+        w_lp_m = F.relu(self.ltm_pos_mv.weight) * self.hab_mv_mask
+        w_lp_s = F.relu(self.ltm_pos_sk.weight) * self.hab_sk_mask
+        return w_ln_m, w_ln_s, w_lp_m, w_lp_s
 
     def step_clause(
         self,
@@ -114,8 +173,19 @@ class PureHCOM1ClusterBrain(nn.Module):
         prev_a16: torch.Tensor,   # [B, 16]
         txt_emb: torch.Tensor,    # [B, 128]
         q_chain: torch.Tensor,    # [B, 64]
+        hab_grad_mask: torch.Tensor = None,  # Optional [B, 1] straight-through mask so only adv<0 stasis updates hab!
+        ltm32: torch.Tensor = None,          # Optional [B, 32] long-memory outcome ledger [ltm_bad(16), ltm_good(16)]
+        ltm_neg_grad_mask: torch.Tensor = None,
+        ltm_pos_grad_mask: torch.Tensor = None,
     ):
         B = rel_slots.size(0)
+        if ltm32 is None:
+            ltm32 = torch.zeros((B, 32), device=rel_slots.device, dtype=rel_slots.dtype)
+        ltm_bad = F.relu(ltm32[:, :16])
+        ltm_good = F.relu(ltm32[:, 16:32])
+        # Super-linear ReLU^2 futility conviction: gentle when ltm_bad<=2.0 (normal play/Boss combat untouched!),
+        # quadratic conviction above 2.0 so repeatedly proven-useless actions ALWAYS overturn strong habits!
+        ltm_bad_eff = ltm_bad + 0.35 * F.relu(ltm_bad - 2.0).square()
         a16_oh = prev_a16.clamp(0.0, 1.0)
         hab16 = F.relu(prev_a16 - 1.0)
         s_sem = soft_cap64(self.vis_sta_proj(z_static) + self.vis_dyn_proj(z_dyn) + self.txt_sem_proj(txt_emb), 2.0)
@@ -137,23 +207,68 @@ class PureHCOM1ClusterBrain(nn.Module):
         delta_s = torch.matmul(w_cl, self.cluster_slot_focus)   # [B, 8]
         g_slot = 1.0 + delta_s / (1.0 + delta_s.abs())          # [B, 8] in (0, 2)
         slots_vis_foc = rel_slots * g_slot.unsqueeze(-1)        # [B, 8, 64]
-        slots_foc = torch.cat([slots_vis_foc, s_sem.unsqueeze(1), s_hist.unsqueeze(1)], dim=1)  # [B, 10, 64]
+
+        # --- Stage V: ZERO-Softmax GramNestedV V-Conflict Intersection & Complement Sub-Expressions Written Into V! ---
+        z_v = self.v_basis_in(slots_vis_foc)                    # [B, 8, 64]
+        zu_v = smooth_unit(z_v)                                 # [B, 8, 64]
+        gram = torch.matmul(zu_v, zu_v.transpose(1, 2))         # [B, 8, 8]
+        pair_g = F.relu(gram[:, self.v_pair_i, self.v_pair_j]).square()  # [B, 28]
+        qk_v = F.relu((self.v_k_gate(slots_vis_foc) * self.v_q_gate(x_think).unsqueeze(1)).sum(-1) / math.sqrt(D))  # [B, 8]
+        pw_raw = pair_g * (0.25 + qk_v[:, self.v_pair_i] * qk_v[:, self.v_pair_j])
+        pw = pw_raw / (pw_raw.sum(dim=-1, keepdim=True) + 1e-6) # [B, 28]
+
+        zi = z_v[:, self.v_pair_i, :]                           # [B, 28, 64]
+        zj = z_v[:, self.v_pair_j, :]                           # [B, 28, 64]
+        z_inter, z_diff = signed_harmonic_intersect(zi, zj)
+        z_b = (z_inter * pw.unsqueeze(-1)).sum(dim=1)           # [B, 64] derived midpoint B = A ∩ C
+        z_d = ((z_diff - F.relu(self.v_repel_b) * z_inter) * pw.unsqueeze(-1)).sum(dim=1)  # [B, 64] V-complement D = (A∪C)\B
+        z_all_b = z_inter.max(dim=1).values                     # [B, 64]
+        z_pur = (
+            F.relu(F.relu(z_v) - F.relu(z_all_b).unsqueeze(1))
+            - F.relu(F.relu(-z_v) - F.relu(-z_all_b).unsqueeze(1))
+        ).sum(dim=1)
+
+        e_b = soft_cap64(self.v_basis_out(z_b), 2.0)
+        e_d = soft_cap64(self.v_basis_out(z_d), 2.0)
+        e_pur = soft_cap64(self.v_basis_out(z_pur), 2.0)
+        g_sub = self.v_sub_gate / (1.0 + self.v_sub_gate.abs()) # [3] in (-1, 1); 0.0 at warm-start!
+        sub_slots = torch.stack([g_sub[0] * e_b, g_sub[1] * e_d, g_sub[2] * e_pur], dim=1)  # [B, 3, 64]
+
+        # Append derived V-conflict sub-expressions + Long-Memory Outcome Context slot directly into act_layer's V bank (10 -> 14 slots)!
+        g_ltm = self.ltm_ctx_gate / (1.0 + self.ltm_ctx_gate.abs())
+        s_ltm = g_ltm * soft_cap64(self.ltm_slot_proj(ltm32.clamp(0.0, 4.0)), 2.0)  # [B, 64]
+        slots_foc = torch.cat([slots_vis_foc, s_sem.unsqueeze(1), s_hist.unsqueeze(1), sub_slots, s_ltm.unsqueeze(1)], dim=1)  # [B, 14, 64]
 
         x_act = self.act_layer(x_think, slots_foc)
         feat = torch.cat([x_think, x_act], dim=-1)              # [B, 128]
 
-        # --- Stage B: Post-Act Low-Rank Sparse ReLU^2 Weight Clusters ---
-        # h_cl: [B, K, R]
+        # --- Stage B: Post-Act Low-Rank Sparse ReLU^2 Weight Clusters + NestedV Readout ---
         h_raw = torch.einsum("bd,krd->bkr", feat, self.cl_w1) + self.cl_b1.unsqueeze(0)
         h_cl = 0.5 * F.relu(h_raw).square()
         h_weighted = h_cl * w_cl.unsqueeze(-1)                  # [B, K, R] exact 0 for inactive clusters!
 
         dfeat = torch.einsum("bkr,kdr->bd", h_weighted, self.cl_w2)
-        feat_out = feat + dfeat
+        feat_out = feat + dfeat + self.v_sub_out(torch.cat([e_b, e_d, e_pur], dim=-1))
 
         w_hm, w_hs = self.eff_hab_weights()
-        mv9 = self.head_mv9(feat_out) + torch.einsum("bkr,kor->bo", h_weighted, self.cl_mv) + F.linear(hab16, w_hm)
-        sk7 = self.head_sk7(feat_out) + torch.einsum("bkr,kor->bo", h_weighted, self.cl_sk) + F.linear(hab16, w_hs)
+        hab_mv_term = F.linear(hab16, w_hm)
+        hab_sk_term = F.linear(hab16, w_hs)
+        if hab_grad_mask is not None:
+            hab_mv_term = hab_grad_mask * hab_mv_term + (1.0 - hab_grad_mask) * hab_mv_term.detach()
+            hab_sk_term = hab_grad_mask * hab_sk_term + (1.0 - hab_grad_mask) * hab_sk_term.detach()
+        w_ln_m, w_ln_s, w_lp_m, w_lp_s = self.eff_ltm_weights()
+        ltm_neg_mv_t = F.linear(ltm_bad_eff, w_ln_m)
+        ltm_neg_sk_t = F.linear(ltm_bad_eff, w_ln_s)
+        ltm_pos_mv_t = F.linear(ltm_good, w_lp_m)
+        ltm_pos_sk_t = F.linear(ltm_good, w_lp_s)
+        if ltm_neg_grad_mask is not None:
+            ltm_neg_mv_t = ltm_neg_grad_mask * ltm_neg_mv_t + (1.0 - ltm_neg_grad_mask) * ltm_neg_mv_t.detach()
+            ltm_neg_sk_t = ltm_neg_grad_mask * ltm_neg_sk_t + (1.0 - ltm_neg_grad_mask) * ltm_neg_sk_t.detach()
+        if ltm_pos_grad_mask is not None:
+            ltm_pos_mv_t = ltm_pos_grad_mask * ltm_pos_mv_t + (1.0 - ltm_pos_grad_mask) * ltm_pos_mv_t.detach()
+            ltm_pos_sk_t = ltm_pos_grad_mask * ltm_pos_sk_t + (1.0 - ltm_pos_grad_mask) * ltm_pos_sk_t.detach()
+        mv9 = self.head_mv9(feat_out) + torch.einsum("bkr,kor->bo", h_weighted, self.cl_mv) + hab_mv_term + ltm_neg_mv_t + ltm_pos_mv_t
+        sk7 = self.head_sk7(feat_out) + torch.einsum("bkr,kor->bo", h_weighted, self.cl_sk) + hab_sk_term + ltm_neg_sk_t + ltm_pos_sk_t
         next_z = smooth_unit(self.head_next_z(feat_out))
         vl_raw = self.head_vloss(x_think).squeeze(-1)
         vloss = vl_raw / (1.0 + vl_raw.abs())
@@ -193,13 +308,18 @@ def router_self_org_loss(w_cl: torch.Tensor, k_norm: torch.Tensor, scores: torch
 
 
 def export_hbrn3_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s_rel, s_zs, s_zd, s_a16, s_txt, s_q):
-    """Export `PureHCOM1ClusterBrain` to FP16 `HBRN0003` + golden parity `HBRNP003` (both params & buffers FP16!)."""
+    """Export `PureHCOM1ClusterBrain` to FP16 `HBRN0006` + golden parity `HBRNP005` (both params & buffers FP16!)."""
     out_hbrn.parent.mkdir(parents=True, exist_ok=True)
     m = brain.cpu().eval()
     with torch.no_grad():
         w_hm, w_hs = m.eff_hab_weights()
         m.hab_mv.weight.copy_(w_hm)
         m.hab_sk.weight.copy_(w_hs)
+        w_ln_m, w_ln_s, w_lp_m, w_lp_s = m.eff_ltm_weights()
+        m.ltm_neg_mv.weight.copy_(w_ln_m)
+        m.ltm_neg_sk.weight.copy_(w_ln_s)
+        m.ltm_pos_mv.weight.copy_(w_lp_m)
+        m.ltm_pos_sk.weight.copy_(w_lp_s)
         for p in m.parameters():
             p.copy_(p.half().float())
         for b in m.buffers():
@@ -226,9 +346,9 @@ def export_hbrn3_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s
             wf16(f, p)
 
     with out_hbrn.open("wb") as f:
-        f.write(b"HBRN0004")
+        f.write(b"HBRN0006")
         f.write(struct.pack("<II", m.k_clusters, m.rank))
-        # Shared trunk (identical to HBRN0002)
+        # Shared trunk (act_layer.decays length = 14)
         w_lin(f, m.vis_sta_proj); w_lin(f, m.vis_dyn_proj); w_lin(f, m.txt_sem_proj)
         w_lin(f, m.act_in_proj); w_lin(f, m.q_in_proj)
         wf16(f, m.goal_init.view(-1))
@@ -244,29 +364,46 @@ def export_hbrn3_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s
         wf16(f, m.cl_mv); wf16(f, m.cl_sk)
         # Stage C: Direct habituation operator (HBRN0004)
         wf16(f, m.hab_mv.weight); wf16(f, m.hab_sk.weight)
-    print(f"[EXPORT-HBRN0004] Wrote {out_hbrn} ({out_hbrn.stat().st_size/1024:.1f} KB FP16)", flush=True)
+        # Stage V: GramNestedV V-Conflict Sub-Expressions in V (HBRN0005)
+        wf16(f, m.v_basis_in.weight); wf16(f, m.v_basis_out.weight)
+        w_lin(f, m.v_q_gate); w_lin(f, m.v_k_gate)
+        wf16(f, m.v_repel_b.view(1)); wf16(f, m.v_sub_gate)
+        w_lin(f, m.v_sub_out)
+        # Stage LTM: Long-Memory Outcome Context (HBRN0006)
+        w_lin(f, m.ltm_slot_proj)
+        wf16(f, m.ltm_ctx_gate.view(1))
+        wf16(f, m.ltm_neg_mv.weight); wf16(f, m.ltm_neg_sk.weight)
+        wf16(f, m.ltm_pos_mv.weight); wf16(f, m.ltm_pos_sk.weight)
+    print(f"[EXPORT-HBRN0006] Wrote {out_hbrn} ({out_hbrn.stat().st_size/1024:.1f} KB FP16)", flush=True)
 
     par_p = out_hbrn.with_suffix(".parity.bin")
     n = s_rel.size(0)
     s_a16_p = s_a16.clone()
+    s_ltm_p = torch.zeros((n, 32), dtype=torch.float32)
     if n >= 4:
         s_a16_p[2, 4] = 3.5; s_a16_p[2, 9] = 3.5
         s_a16_p[3, 3] = 2.8; s_a16_p[3, 15] = 2.8
+        # Inject non-zero LTM bad (>2.0 to exercise quadratic futility!) & good action ledgers on parity samples 2 & 3!
+        s_ltm_p[2, 4] = 4.6; s_ltm_p[2, 9] = 1.8; s_ltm_p[2, 16 + 1] = 1.5
+        s_ltm_p[3, 3] = 5.2; s_ltm_p[3, 12] = 2.8; s_ltm_p[3, 16 + 4] = 2.1; s_ltm_p[3, 16 + 13] = 1.4
     with par_p.open("wb") as f:
-        f.write(b"HBRNP003")
+        f.write(b"HBRNP005")
         f.write(struct.pack("<III", n, m.k_clusters, m.rank))
         with torch.no_grad():
             for i in range(n):
-                out = m.step_clause(s_rel[i:i+1], s_zs[i:i+1], s_zd[i:i+1], s_a16_p[i:i+1], s_txt[i:i+1], s_q[i:i+1])
+                out = m.step_clause(
+                    s_rel[i:i+1], s_zs[i:i+1], s_zd[i:i+1], s_a16_p[i:i+1],
+                    s_txt[i:i+1], s_q[i:i+1], ltm32=s_ltm_p[i:i+1],
+                )
                 for arr in [
-                    s_rel[i].reshape(-1), s_zs[i], s_zd[i], s_a16_p[i], s_txt[i], s_q[i],
+                    s_rel[i].reshape(-1), s_zs[i], s_zd[i], s_a16_p[i], s_txt[i], s_q[i], s_ltm_p[i],
                     out["mv9"][0], out["sk7"][0], out["next_z"][0],
                     out["stall_logit"].view(1), out["vloss"].view(1), out["q_next"][0],
                     out["cluster_w"][0], out["slot_focus"][0],
                 ]:
                     vals = arr.detach().cpu().float().tolist()
                     f.write(struct.pack(f"<{len(vals)}f", *vals))
-    print(f"[EXPORT-HBRN0004] Wrote golden parity {par_p} ({par_p.stat().st_size/1024:.1f} KB)", flush=True)
+    print(f"[EXPORT-HBRN0006] Wrote golden parity {par_p} ({par_p.stat().st_size/1024:.1f} KB)", flush=True)
 
 
 def print_emergent_cluster_heatmap(brain: PureHCOM1ClusterBrain, rel_g, zs_g, zd_g, a16_g, qin_g, zone_t, device):
@@ -299,6 +436,7 @@ def load_parity_inputs(par_ref: Path):
     raw = par_ref.read_bytes()
     magic = raw[:8]
     pos = [8]
+    has_ltm_in = (magic == b"HBRNP005")
     if magic == b"HBRNP002":
         (np_n,) = struct.unpack_from("<I", raw, pos[0]); pos[0] += 4
         tail_f = 9 + 7 + SEM_DIM + 1 + 1 + D
@@ -311,8 +449,24 @@ def load_parity_inputs(par_ref: Path):
     for _ in range(np_n):
         rels.append(rf(8*D).view(8, D)); zss.append(rf(SEM_DIM)); zds.append(rf(SEM_DIM))
         a16s.append(rf(16)); txts.append(rf(SEM_DIM)); qs.append(rf(D))
+        if has_ltm_in:
+            pos[0] += 4 * 32
         pos[0] += 4 * tail_f
     return torch.stack(rels), torch.stack(zss), torch.stack(zds), torch.stack(a16s), torch.stack(txts), torch.stack(qs)
+
+
+def load_compat_sd(model: PureHCOM1ClusterBrain, sd: dict):
+    sd2 = dict(sd)
+    old_dec = None
+    # Clean zero-loss warm-start from HBRN0003/4/5 (preserve all existing decays when widening act_layer 10/13 -> 14)!
+    if "act_layer.decays" in sd2 and sd2["act_layer.decays"].shape != model.act_layer.decays.shape:
+        old_dec = sd2.pop("act_layer.decays")
+    res = model.load_state_dict(sd2, strict=False)
+    if old_dec is not None:
+        with torch.no_grad():
+            n_copy = min(old_dec.size(-1), model.act_layer.decays.size(-1))
+            model.act_layer.decays[:, :n_copy].copy_(old_dec[:, :n_copy])
+    return res
 
 
 def main():
@@ -333,6 +487,7 @@ def main():
     ap.add_argument("--cs-weight", type=float, default=0.0, help="Auxiliary CE anchor weight on pure-pixel common-sense pack")
     ap.add_argument("--soft-rescale-focus", type=float, default=0.0, help="If >0 and |cluster_slot_focus|_max > val, rescale smoothly to [-val, val] on load")
     ap.add_argument("--ref-uses-a16", action="store_true", help="Pass real prev_a16 to ref_brain (use when ref_pt is CL37+ trained with HRLD3002)")
+    ap.add_argument("--align-eye-v2", action="store_true", help="Align brain & GramNestedV onto Eye v2 disentangled s_env[0..3] tokens")
     ap.add_argument("--parity-ref", default="checkpoints/nes_dd2_hermitcrab/hcom1_dual30_pure.parity.bin")
     ap.add_argument("--out-pt", required=True)
     ap.add_argument("--out-hbrn", required=True)
@@ -352,7 +507,7 @@ def main():
     brain = PureHCOM1ClusterBrain().to(device)
     ck = torch.load(args.init_pt, map_location="cpu", weights_only=False)
     sd = ck["state_dict"] if "state_dict" in ck else ck
-    miss, unexp = brain.load_state_dict(sd, strict=False)
+    miss, unexp = load_compat_sd(brain, sd)
     if args.soft_rescale_focus > 0.0:
         with torch.no_grad():
             mx = float(brain.cluster_slot_focus.abs().max())
@@ -363,22 +518,26 @@ def main():
     print(f"[HCOM1-CLUSTER mode={args.mode}] N={N} params={n_p:,} ({n_p*2/1024:.1f} KB FP16) | new_cluster_keys={len(miss)} unexp={len(unexp)}", flush=True)
 
     rel_g = data["rel"].to(device); zs_g = data["zs"].to(device); zd_g = data["zd"].to(device)
-    qin_g = data["qin"].to(device); a16_g = data["a16"].to(device)
+    qin_g = data["qin"].to(device); a16_g = data["a16"].to(device); ltm32_g = data["ltm32"].to(device)
     mv_g = data["mv"].to(device); sk_g = data["sk"].to(device)
     olp_g = data["old_lp"].to(device); adv_g = adv.to(device)
     z_a16 = torch.zeros((N, 16), device=device)
+    z_ltm = torch.zeros((N, 32), device=device)
     z_txt = torch.zeros((N, SEM_DIM), device=device)
 
     if args.mode == "warmup":
-        # Phase 1: Emergent Self-Organized Cluster Discovery (ZERO scene labels to router!)
+        # Phase 1: Emergent Self-Organized Cluster Discovery / Eye-v2 Alignment (ZERO scene labels to router!)
         aw = torch.exp((adv_g * 0.7).clamp(-1.5, 1.8))
         aw = aw / aw.mean()
 
-        cl_prefixes = ("router_", "cluster_", "cl_", "act_in_proj")
+        if args.align_eye_v2:
+            with torch.no_grad():
+                brain.v_sub_gate.fill_(0.15)
+        cl_prefixes = ("router_", "cluster_", "cl_", "act_in_proj", "v_")
         trunk_p = [p for n, p in brain.named_parameters() if not n.startswith(cl_prefixes)]
         cl_p = [p for n, p in brain.named_parameters() if n.startswith(cl_prefixes)]
         opt = torch.optim.AdamW([
-            {"params": trunk_p, "lr": args.lr * 0.12},
+            {"params": trunk_p, "lr": args.lr * (0.65 if args.align_eye_v2 else 0.12)},
             {"params": cl_p, "lr": args.lr},
         ], weight_decay=2e-4)
 
@@ -392,20 +551,25 @@ def main():
                 o = brain.step_clause(rel_g[bi], zs_g[bi], zd_g[bi], a16_g[bi], z_txt[bi], qin_g[bi])
                 la = (aw[bi] * (F.cross_entropy(o["mv9"], mv_g[bi], reduction="none") + F.cross_entropy(o["sk7"], sk_g[bi], reduction="none"))).mean()
                 lr_org = router_self_org_loss(o["cluster_w"], o["k_norm"], o["cluster_scores"])
-                loss = la + 0.55 * lr_org
+                loss = la + (0.25 if args.align_eye_v2 else 0.55) * lr_org
                 opt.zero_grad(); loss.backward()
                 torch.nn.utils.clip_grad_norm_(brain.parameters(), 1.5)
                 opt.step()
+                if args.align_eye_v2:
+                    with torch.no_grad():
+                        brain.hab_mv.weight.copy_(brain.hab_mv.weight.clamp(-2.4, -0.15) * brain.hab_mv_mask)
+                        brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-2.4, -0.15) * brain.hab_sk_mask)
                 l_act_s += float(la.detach()); l_reg_s += float(lr_org.detach()); nb += 1
             if ep == 1 or ep % 4 == 0 or ep == args.epochs:
-                print(f"  [WARMUP Ep {ep:2d}/{args.epochs}] act_loss={l_act_s/max(1,nb):.3f} self_org={l_reg_s/max(1,nb):.3f}", flush=True)
+                sg = (brain.v_sub_gate / (1.0 + brain.v_sub_gate.abs())).detach().tolist()
+                print(f"  [WARMUP Ep {ep:2d}/{args.epochs}] act_loss={l_act_s/max(1,nb):.3f} self_org={l_reg_s/max(1,nb):.3f} v_sub={[round(x,2) for x in sg]}", flush=True)
         print_emergent_cluster_heatmap(brain, rel_g, zs_g, zd_g, a16_g, qin_g, data["zone"], device)
 
     else:
-        # Phase 2: Pure-Visual Balanced PPO on Emergent Weight Clusters!
+        # Phase 2: Pure-Visual Balanced PPO on Emergent Weight Clusters + GramNestedV!
         ref_brain = PureHCOM1ClusterBrain().to(device)
         rck = torch.load(args.ref_pt, map_location="cpu", weights_only=False)
-        ref_brain.load_state_dict(rck["state_dict"] if "state_dict" in rck else rck, strict=False)
+        load_compat_sd(ref_brain, rck["state_dict"] if "state_dict" in rck else rck)
         ref_brain.eval().requires_grad_(False)
 
         with torch.no_grad():
@@ -416,17 +580,18 @@ def main():
             lps, ref_pm_l, ref_ps_l = [], [], []
             for st in range(0, N, 256):
                 sl = slice(st, st + 256)
-                o = be.step_clause(rel_g[sl], zs_g[sl], zd_g[sl], a16_g[sl], z_txt[sl], qin_g[sl])
+                o = be.step_clause(rel_g[sl], zs_g[sl], zd_g[sl], a16_g[sl], z_txt[sl], qin_g[sl], ltm32=ltm32_g[sl])
                 lps.append(F.log_softmax(o["mv9"] / args.temp, -1).gather(1, mv_g[sl].unsqueeze(1)).squeeze(1)
                            + F.log_softmax(o["sk7"] / args.temp, -1).gather(1, sk_g[sl].unsqueeze(1)).squeeze(1))
                 ref_a16 = a16_g[sl] if args.ref_uses_a16 else z_a16[sl]
-                ro = ref_brain.step_clause(rel_g[sl], zs_g[sl], zd_g[sl], ref_a16, z_txt[sl], qin_g[sl])
+                ro = ref_brain.step_clause(rel_g[sl], zs_g[sl], zd_g[sl], ref_a16, z_txt[sl], qin_g[sl], ltm32=z_ltm[sl])
                 ref_pm_l.append(F.softmax(ro["mv9"] / args.temp, -1))
                 ref_ps_l.append(F.softmax(ro["sk7"] / args.temp, -1))
             lp_diff = (torch.cat(lps) - olp_g).abs()
             ref_pm, ref_ps = torch.cat(ref_pm_l), torch.cat(ref_ps_l)
             a16_nz = float((a16_g.abs().sum(dim=-1) > 0).float().mean()) * 100.0
-            print(f"[PPO-CLUSTER] zones={torch.bincount(data['zone'], minlength=5).tolist()} rew_sum={data['rew'].sum():+.1f} a16_nz={a16_nz:.1f}% | old_logp diff: mean={lp_diff.mean():.2e} max={lp_diff.max():.2e}", flush=True)
+            ltm_nz = float((ltm32_g.abs().sum(dim=-1) > 0).float().mean()) * 100.0
+            print(f"[PPO-CLUSTER] zones={torch.bincount(data['zone'], minlength=5).tolist()} rew_sum={data['rew'].sum():+.1f} a16_nz={a16_nz:.1f}% ltm_nz={ltm_nz:.1f}% | old_logp diff: mean={lp_diff.mean():.2e} max={lp_diff.max():.2e}", flush=True)
             del be
 
         # Optional pure-pixel Ladder Common-Sense + Self-Play Anchor Replay (ZERO WRAM/cheats!)
@@ -441,26 +606,35 @@ def main():
             )
             print(f"[PPO-CLUSTER] Loaded pure-pixel common-sense+selfplay pack: N={cs_n} weight={args.cs_weight:.3f}", flush=True)
 
-        # Trunk moves gently (0.30x LR), clusters + act_in_proj adapt (1.0x LR), slot_focus (2.0x LR), hab_mv/hab_sk (10.0x LR)!
+        # Trunk moves gently (0.30x LR), clusters + act_in_proj (1.0x LR), slot_focus (2.0x LR),
+        # GramNestedV Stage V (3.5x LR), LTM slot/gates (8.0x LR), hab_mv/hab_sk (20.0x LR, negative-adv-gated!).
         cl_prefixes = ("router_", "cluster_", "cl_", "act_in_proj")
         hab_prefixes = ("hab_mv", "hab_sk")
-        trunk_p = [p for n, p in brain.named_parameters() if not n.startswith(cl_prefixes) and not n.startswith(hab_prefixes)]
+        vsub_prefixes = ("v_basis_", "v_q_gate", "v_k_gate", "v_repel_b", "v_sub_")
+        ltm_prefixes = ("ltm_",)
+        trunk_p = [p for n, p in brain.named_parameters() if not n.startswith(cl_prefixes) and not n.startswith(hab_prefixes) and not n.startswith(vsub_prefixes) and not n.startswith(ltm_prefixes)]
         focus_p = [p for n, p in brain.named_parameters() if n == "cluster_slot_focus"]
         hab_p = [p for n, p in brain.named_parameters() if n.startswith(hab_prefixes)]
+        vsub_p = [p for n, p in brain.named_parameters() if n.startswith(vsub_prefixes)]
+        ltm_p = [p for n, p in brain.named_parameters() if n.startswith(ltm_prefixes)]
         cl_p = [p for n, p in brain.named_parameters() if n.startswith(cl_prefixes) and n != "cluster_slot_focus"]
         opt = torch.optim.AdamW([
             {"params": trunk_p, "lr": args.lr * 0.30},
             {"params": cl_p, "lr": args.lr},
             {"params": focus_p, "lr": args.lr * 2.0},
-            {"params": hab_p, "lr": args.lr * 15.0, "weight_decay": 0.0},
+            {"params": vsub_p, "lr": args.lr * 3.5},
+            {"params": ltm_p, "lr": args.lr * 20.0, "weight_decay": 0.0},
+            {"params": hab_p, "lr": args.lr * 20.0, "weight_decay": 0.0},
         ], weight_decay=2e-4)
 
-        # If warm-starting from HBRN0003 (zero hab weights), nudge diagonal to -0.02 so -relu(-w) gradient is live at batch 1!
+        # Ensure diagonal habituation & LTM gates stay in biologically clean sign domains!
         with torch.no_grad():
-            if float(brain.hab_mv.weight.abs().max()) < 1e-6:
-                brain.hab_mv.weight.copy_(-0.02 * brain.hab_mv_mask)
-            if float(brain.hab_sk.weight.abs().max()) < 1e-6:
-                brain.hab_sk.weight.copy_(-0.02 * brain.hab_sk_mask)
+            brain.hab_mv.weight.copy_(brain.hab_mv.weight.clamp(-2.8, -0.35) * brain.hab_mv_mask)
+            brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-2.4, -0.15) * brain.hab_sk_mask)
+            brain.ltm_neg_mv.weight.copy_(brain.ltm_neg_mv.weight.clamp(-3.0, -0.45) * brain.hab_mv_mask)
+            brain.ltm_neg_sk.weight.copy_(brain.ltm_neg_sk.weight.clamp(-2.2, -0.20) * brain.hab_sk_mask)
+            brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 1.2) * brain.hab_mv_mask)
+            brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 1.2) * brain.hab_sk_mask)
 
         for ep in range(1, args.epochs + 1):
             brain.train()
@@ -469,20 +643,29 @@ def main():
             for st in range(0, N, args.batch_size):
                 bi = perm[st : st + args.batch_size]
                 if len(bi) < 16: continue
-                o = brain.step_clause(rel_g[bi], zs_g[bi], zd_g[bi], a16_g[bi], z_txt[bi], qin_g[bi])
+                hab_mag = F.relu(a16_g[bi] - 1.0).max(dim=-1).values
+                ltm_bad_mag = F.relu(ltm32_g[bi, :16]).max(dim=-1).values
+                ltm_good_mag = F.relu(ltm32_g[bi, 16:32]).max(dim=-1).values
+                # Negative-advantage-gated habituation & LTM pitfall gradients!
+                hab_gmask = ((adv_g[bi] < 0.0) & (hab_mag > 0.3)).float().unsqueeze(-1)
+                ltm_neg_gmask = ((adv_g[bi] < 0.0) & (ltm_bad_mag > 0.2)).float().unsqueeze(-1)
+                ltm_pos_gmask = ((adv_g[bi] > 0.0) & (ltm_good_mag > 0.2)).float().unsqueeze(-1)
+                o = brain.step_clause(
+                    rel_g[bi], zs_g[bi], zd_g[bi], a16_g[bi], z_txt[bi], qin_g[bi],
+                    hab_grad_mask=hab_gmask, ltm32=ltm32_g[bi],
+                    ltm_neg_grad_mask=ltm_neg_gmask, ltm_pos_grad_mask=ltm_pos_gmask,
+                )
                 lm = F.log_softmax(o["mv9"] / args.temp, -1); ls = F.log_softmax(o["sk7"] / args.temp, -1)
                 pm, ps = lm.exp(), ls.exp()
                 new_lp = lm.gather(1, mv_g[bi].unsqueeze(1)).squeeze(1) + ls.gather(1, sk_g[bi].unsqueeze(1)).squeeze(1)
                 ratio = torch.exp((new_lp - olp_g[bi]).clamp(-5.0, 5.0))
                 l_ppo = -torch.min(ratio * adv_g[bi], ratio.clamp(1.0 - args.clip, 1.0 + args.clip) * adv_g[bi]).mean()
-                # Relax KL anchor smoothly ONLY on genuine stasis steps (hab16 > 0) so habituation can override stuck ref actions!
-                hab_mag = F.relu(a16_g[bi] - 1.0).max(dim=-1).values
-                kl_w = 1.0 / (1.0 + 2.0 * hab_mag)
+                # Disable KL pull back toward old ref_brain on genuine stasis (hab>0.3) OR LTM pitfall avoidance (ltm_bad>0.4)!
+                kl_w = torch.where((hab_mag > 0.3) | (ltm_bad_mag > 0.4), torch.zeros_like(hab_mag), torch.ones_like(hab_mag))
                 kl_vec = (ref_pm[bi] * (torch.log(ref_pm[bi] + 1e-8) - lm)).sum(-1) + (ref_ps[bi] * (torch.log(ref_ps[bi] + 1e-8) - ls)).sum(-1)
                 kl = (kl_w * kl_vec).mean()
                 ent = -(pm * lm).sum(-1).mean() - (ps * ls).sum(-1).mean()
                 l_org = router_self_org_loss(o["cluster_w"], o["k_norm"], o["cluster_scores"])
-                # FIXED bounded slot-focus regularizer: diversity on bounded g_sf in (0,2) + strong restoring barrier!
                 sf_w = brain.cluster_slot_focus
                 g_sf = 1.0 + sf_w / (1.0 + sf_w.abs())
                 l_foc_div = (
@@ -494,8 +677,8 @@ def main():
                 if cs_pack is not None:
                     cr, czs, czd, cq, cmv, csk, ca16, ctxt = cs_pack
                     ci = torch.randint(0, cmv.size(0), (min(96, cmv.size(0)),), device=device)
-                    co = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci])
-                    # Mild 1.25x boost on pure UP+walk (instead of 2.0x which caused premature ladder-grabbing!)
+                    cs_hab_mask = (F.relu(ca16[ci] - 1.0).max(dim=-1).values > 0.5).float().unsqueeze(-1)
+                    co = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], hab_grad_mask=cs_hab_mask)
                     w_up = torch.where((cmv[ci] == 1) & (csk[ci] == 0), 1.25, 1.0)
                     l_cs = (w_up * (F.cross_entropy(co["mv9"], cmv[ci], reduction="none") + F.cross_entropy(co["sk7"], csk[ci], reduction="none"))).mean()
                     loss = loss + args.cs_weight * l_cs
@@ -504,13 +687,20 @@ def main():
                 torch.nn.utils.clip_grad_norm_(brain.parameters(), 1.2)
                 opt.step()
                 with torch.no_grad():
-                    # Keep diagonal strictly self-inhibitory in [-1.5, -0.01] and off-diagonal exact 0.0
-                    brain.hab_mv.weight.copy_(brain.hab_mv.weight.clamp(-1.5, -0.01) * brain.hab_mv_mask)
-                    brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-1.5, -0.01) * brain.hab_sk_mask)
+                    brain.hab_mv.weight.copy_(brain.hab_mv.weight.clamp(-2.8, -0.35) * brain.hab_mv_mask)
+                    brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-2.4, -0.15) * brain.hab_sk_mask)
+                    brain.ltm_neg_mv.weight.copy_(brain.ltm_neg_mv.weight.clamp(-3.0, -0.45) * brain.hab_mv_mask)
+                    brain.ltm_neg_sk.weight.copy_(brain.ltm_neg_sk.weight.clamp(-2.2, -0.20) * brain.hab_sk_mask)
+                    brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 1.2) * brain.hab_mv_mask)
+                    brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 1.2) * brain.hab_sk_mask)
                 kl_s += float(kl.detach()); ent_s += float(ent.detach()); cf_s += float(((ratio - 1.0).abs() > args.clip).float().mean()); nb += 1
-            hm_d = float(torch.diagonal(brain.hab_mv.weight[:, :9]).mean().detach())
+            hm_v = torch.diagonal(brain.hab_mv.weight[:, :9]).detach()
             hs_d = float(torch.diagonal(brain.hab_sk.weight[:, 9:16]).mean().detach())
-            print(f"  [PPO-CL Ep {ep}/{args.epochs}] kl={kl_s/max(1,nb):.4f} ent={ent_s/max(1,nb):.3f} clip={cf_s/max(1,nb)*100:.1f}% cs={cs_s/max(1,nb):.3f} |sf|_max={float(brain.cluster_slot_focus.detach().abs().max()):.2f} hab_diag=({hm_d:+.3f},{hs_d:+.3f})", flush=True)
+            ln_d = float(torch.diagonal(brain.ltm_neg_mv.weight[:, :9]).mean().detach())
+            lp_d = float(torch.diagonal(brain.ltm_pos_mv.weight[:, :9]).mean().detach())
+            lg_v = float((brain.ltm_ctx_gate / (1.0 + brain.ltm_ctx_gate.abs())).detach())
+            sg = (brain.v_sub_gate / (1.0 + brain.v_sub_gate.abs())).detach().tolist()
+            print(f"  [PPO-CL Ep {ep}/{args.epochs}] kl={kl_s/max(1,nb):.4f} ent={ent_s/max(1,nb):.3f} clip={cf_s/max(1,nb)*100:.1f}% cs={cs_s/max(1,nb):.3f} |sf|={float(brain.cluster_slot_focus.detach().abs().max()):.2f} hab(停/左/右={hm_v[0]:+.2f}/{hm_v[3]:+.2f}/{hm_v[4]:+.2f},sk={hs_d:+.2f}) ltm(neg={ln_d:+.2f},pos={lp_d:+.2f},g={lg_v:+.2f}) v_sub=({sg[0]:+.2f},{sg[1]:+.2f},{sg[2]:+.2f})", flush=True)
         print_emergent_cluster_heatmap(brain, rel_g, zs_g, zd_g, a16_g, qin_g, data["zone"], device)
 
     out_pt = Path(args.out_pt)

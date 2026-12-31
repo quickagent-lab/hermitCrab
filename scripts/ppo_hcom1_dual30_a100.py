@@ -21,7 +21,7 @@ from train_hcw_action_seq6 import D, SEM_DIM
 
 
 def load_hrld30(paths: list[Path]):
-    rels, zss, zds, qins, a16s = [], [], [], [], []
+    rels, zss, zds, qins, a16s, ltm32s = [], [], [], [], [], []
     mvs, sks, dones, zones = [], [], [], []
     old_lps, rews, ep_ids, step_ids = [], [], [], []
     ep_offset = 0
@@ -34,15 +34,21 @@ def load_hrld30(paths: list[Path]):
     rec_sz_v2 = struct.calcsize(rec_fmt_v2)
     assert rec_sz_v2 == 3420, f"Unexpected rec_sz_v2={rec_sz_v2}"
 
+    rec_fmt_v3 = "<512f128f128f64f16f32f4B4f2I"
+    rec_sz_v3 = struct.calcsize(rec_fmt_v3)
+    assert rec_sz_v3 == 3548, f"Unexpected rec_sz_v3={rec_sz_v3}"
+
     zero16 = (0.0,) * 16
+    zero32 = (0.0,) * 32
 
     for p in paths:
         raw = p.read_bytes()
         magic = raw[:8]
-        assert magic in (b"HRLD3001", b"HRLD3002"), f"Bad magic in {p}: {magic}"
+        assert magic in (b"HRLD3001", b"HRLD3002", b"HRLD3003"), f"Bad magic in {p}: {magic}"
+        is_v3 = (magic == b"HRLD3003")
         is_v2 = (magic == b"HRLD3002")
-        rec_fmt = rec_fmt_v2 if is_v2 else rec_fmt_v1
-        rec_sz = rec_sz_v2 if is_v2 else rec_sz_v1
+        rec_fmt = rec_fmt_v3 if is_v3 else (rec_fmt_v2 if is_v2 else rec_fmt_v1)
+        rec_sz = rec_sz_v3 if is_v3 else (rec_sz_v2 if is_v2 else rec_sz_v1)
         (n,) = struct.unpack_from("<I", raw, 8)
         off = 12
         max_ep = 0
@@ -53,13 +59,21 @@ def load_hrld30(paths: list[Path]):
             zss.append(vals[512:640])
             zds.append(vals[640:768])
             qins.append(vals[768:832])
-            if is_v2:
+            if is_v3:
                 a16s.append(vals[832:848])
+                ltm32s.append(vals[848:880])
+                mv, sk, dn, zn = vals[880:884]
+                olp, rw, _vl, _st = vals[884:888]
+                eid, sid = vals[888:890]
+            elif is_v2:
+                a16s.append(vals[832:848])
+                ltm32s.append(zero32)
                 mv, sk, dn, zn = vals[848:852]
                 olp, rw, _vl, _st = vals[852:856]
                 eid, sid = vals[856:858]
             else:
                 a16s.append(zero16)
+                ltm32s.append(zero32)
                 mv, sk, dn, zn = vals[832:836]
                 olp, rw, _vl, _st = vals[836:840]
                 eid, sid = vals[840:842]
@@ -76,6 +90,7 @@ def load_hrld30(paths: list[Path]):
         "zd": torch.tensor(zds, dtype=torch.float32),
         "qin": torch.tensor(qins, dtype=torch.float32),
         "a16": torch.tensor(a16s, dtype=torch.float32),
+        "ltm32": torch.tensor(ltm32s, dtype=torch.float32),
         "mv": torch.tensor(mvs, dtype=torch.long),
         "sk": torch.tensor(sks, dtype=torch.long),
         "done": torch.tensor(dones, dtype=torch.float32),

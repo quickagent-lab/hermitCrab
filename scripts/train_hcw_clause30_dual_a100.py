@@ -92,6 +92,11 @@ class HCWClause30DualHippocampus(nn.Module):
 
         # Training-only Intra-Image Masked-Cell JEPA predictor (4x4x96 -> 4x4x96)
         self.jepa_nbr = nn.Conv2d(96, 96, kernel_size=3, padding=1)
+        # Training-only spatial-semantic slot supervision on s_env[0..3] (NOT exported to HSEQW002!)
+        self.aux_senv_scene = nn.Linear(D, 7)
+        self.aux_senv_ladder = nn.Linear(D, 4)
+        self.aux_senv_cliff = nn.Linear(D, 4)
+        self.aux_senv_enemy = nn.Linear(D, 5)
 
         ys = torch.linspace(-1.0, 1.0, 30).view(1, 1, 30, 1).expand(1, 1, 30, 32)
         xs = torch.linspace(-1.0, 1.0, 32).view(1, 1, 1, 32).expand(1, 1, 30, 32)
@@ -129,6 +134,10 @@ class HCWClause30DualHippocampus(nn.Module):
 
         return {
             "s_env": s_env,
+            "senv_scene": self.aux_senv_scene(s_env[:, 0]),
+            "senv_ladder": self.aux_senv_ladder(s_env[:, 1]),
+            "senv_cliff": self.aux_senv_cliff(s_env[:, 2]),
+            "senv_enemy": self.aux_senv_enemy(s_env[:, 3]),
             "z_static": z_static,
             "scene": self.head_scene(h_env),
             "enemy": self.head_enemy(h_env),
@@ -362,8 +371,11 @@ def main():
     ap.add_argument("--qwen4-jsonl", required=True)
     ap.add_argument("--extra-ask-jsonl", default="")
     ap.add_argument("--extra-frames-dir", default="")
+    ap.add_argument("--extra-blindspot-jsonl", default="")
+    ap.add_argument("--extra-blindspot-dir", default="")
     ap.add_argument("--hce1", required=True)
     ap.add_argument("--init-dyn-pt", default="")
+    ap.add_argument("--init-dual-pt", default="")
     ap.add_argument("--epochs", type=int, default=45)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1.2e-3)
@@ -417,8 +429,17 @@ def main():
             r["_fdir"] = efdir; r["_is_ask"] = True
         recs.extend(extra)
         n_ask = len(extra)
+    n_bs = 0
+    if args.extra_blindspot_jsonl and Path(args.extra_blindspot_jsonl).exists():
+        bfdir = Path(args.extra_blindspot_dir) if args.extra_blindspot_dir else Path(args.extra_blindspot_jsonl).parent / "frames"
+        bs_recs = [json.loads(l) for l in Path(args.extra_blindspot_jsonl).read_text(encoding="utf-8").splitlines() if l.strip()]
+        bs_recs = [r for r in bs_recs if "qwen4" in r]
+        for r in bs_recs:
+            r["_fdir"] = bfdir; r["_is_ask"] = False
+        recs.extend(bs_recs)
+        n_bs = len(bs_recs)
     N_q = len(recs)
-    print(f"[DUAL-DATA] 30-FPS clauses={N_c} | Qwen4 static pairs={N_q} (base={N_q-n_ask}, ask={n_ask})", flush=True)
+    print(f"[DUAL-DATA] 30-FPS clauses={N_c} | Qwen4 static pairs={N_q} (base={N_q-n_ask-n_bs}, ask={n_ask}, blindspot={n_bs})", flush=True)
 
     # Encode Qwen4 Chinese descriptions directly into the SAME frozen HCE1 v7 128D unit sphere!
     q_texts = [f"{r['qwen4']['scene_zh']} {r['qwen4']['consequence_zh']}" for r in recs]
@@ -446,21 +467,34 @@ def main():
         y_lad[i] = q["ladder_dir"]; y_cliff[i] = q["cliff_danger"]
         y_hp[i] = q["hud_hp"]; y_lives[i] = q["hud_lives"]
         y_ev[i] = torch.tensor([q["ev_hit"], q["ev_hurt"], q["ev_die"], q["ev_wall_stuck"], q["ev_climb"]], dtype=torch.float32)
-        stall_l = float(r.get("stall_loss", 0.0)) if r["_is_ask"] else 0.0
-        y_vloss[i] = max(-1.0, min(1.0, max(float(q["visual_loss"]), stall_l)))
+        vl_raw = float(q["visual_loss"])
+        if vl_raw < -10.0:
+            y_vloss[i] = -99.0
+        else:
+            stall_l = float(r.get("stall_loss", 0.0)) if r["_is_ask"] else 0.0
+            y_vloss[i] = max(-1.0, min(1.0, max(vl_raw, stall_l)))
     print(f"[DUAL-DATA] Loaded {N_q} Qwen4 frame pairs in {time.time()-t_ld:.1f}s", flush=True)
 
-    # Strict temporal-block anti-leakage split for Qwen4 pairs!
+    # Strict temporal-block anti-leakage split for Qwen4 pairs! Original `te_q` is NEVER modified!
     by_src = {}
     for i, r in enumerate(recs):
         by_src.setdefault(r["src"], []).append(i)
-    tr_q, va_q, te_q = [], [], []
+    tr_q, va_q, te_q, va_bs = [], [], [], []
     for src, idxs in by_src.items():
         m = len(idxs)
         if src == "ask_teacher_online":
             cut = max(1, int(m * 0.85))
             tr_q.extend(idxs[:cut] * 3)
             va_q.extend(idxs[cut:])
+        elif src == "eye_v2_blindspot":
+            # Stratified-by-cat 85/15 split so every blind-spot category appears in both train and va_bs!
+            by_cat = {}
+            for ii in idxs:
+                by_cat.setdefault(recs[ii].get("cat", "misc"), []).append(ii)
+            for _, cidxs in by_cat.items():
+                cut = max(1, int(len(cidxs) * 0.85))
+                tr_q.extend(cidxs[:cut] * 2)
+                va_bs.extend(cidxs[cut:])
         else:
             tr_q.extend(idxs[:int(m * 0.75)])
             va_q.extend(idxs[int(m * 0.75):int(m * 0.85)])
@@ -468,10 +502,16 @@ def main():
     tr_q = torch.tensor(tr_q, dtype=torch.long)
     va_q = torch.tensor(va_q, dtype=torch.long)
     te_q = torch.tensor(te_q, dtype=torch.long)
-    print(f"[SPLITS] clauses tr={len(tr_c)} va={len(va_c)} b_exp={len(be_c)} b_hum={len(bh_c)} | qwen4 tr={len(tr_q)} va={len(va_q)} blind_te={len(te_q)}", flush=True)
+    va_bs = torch.tensor(va_bs, dtype=torch.long)
+    print(f"[SPLITS] clauses tr={len(tr_c)} va={len(va_c)} b_exp={len(be_c)} b_hum={len(bh_c)} | qwen4 tr={len(tr_q)} va={len(va_q)} blind_te={len(te_q)} bs_val={len(va_bs)}", flush=True)
 
     model = HCWClause30DualHippocampus().to(device)
-    if args.init_dyn_pt and Path(args.init_dyn_pt).exists():
+    if args.init_dual_pt and Path(args.init_dual_pt).exists():
+        ck = torch.load(args.init_dual_pt, map_location="cpu")
+        sd = ck["state_dict"] if "state_dict" in ck else ck
+        miss, unexp = model.load_state_dict(sd, strict=False)
+        print(f"[WARM-START-DUAL] Loaded full dual weights from {args.init_dual_pt} (new_aux_keys={len(miss)}, unexp={len(unexp)})", flush=True)
+    elif args.init_dyn_pt and Path(args.init_dyn_pt).exists():
         ck = torch.load(args.init_dyn_pt, map_location="cpu")
         sd = ck["state_dict"] if "state_dict" in ck else ck
         miss, unexp = model.load_state_dict(sd, strict=False)
@@ -480,19 +520,20 @@ def main():
     n_params = sum(p.numel() for p in model.parameters())
     print(f"[MODEL HCWClause30DualHippocampus] total_params={n_params:,} (~{n_params*2/1024:.1f} KB FP16 incl. train-only aux)", flush=True)
 
-    # Gentle LR (0.35x) on warm-started stem/dynamic branch, full LR on new static spatial-semantic branch!
-    static_prefixes = ("sc4.", "sc5.", "env_", "head_scene", "head_enemy", "head_ladder", "head_cliff", "head_hp", "head_lives", "head_events", "head_vloss", "jepa_")
+    # Gentle LR on warm-started stem/dynamic branch, full LR on static spatial-semantic branch + aux_senv!
+    static_prefixes = ("sc4.", "sc5.", "env_", "head_scene", "head_enemy", "head_ladder", "head_cliff", "head_hp", "head_lives", "head_events", "head_vloss", "jepa_", "aux_senv_")
     dyn_params, sta_params = [], []
     for n, p in model.named_parameters():
         if n.startswith(static_prefixes):
             sta_params.append(p)
         else:
             dyn_params.append(p)
+    dyn_mult = 0.20 if args.init_dual_pt else 0.35
     opt = torch.optim.AdamW([
-        {"params": dyn_params, "lr": args.lr * 0.35},
+        {"params": dyn_params, "lr": args.lr * dyn_mult},
         {"params": sta_params, "lr": args.lr},
     ], weight_decay=3e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs, eta_min=8e-5)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs, eta_min=4e-5)
 
     # Class balance weights for rare static concepts (hp<8, cliff danger, ladder, events)
     ev_pos_w = torch.tensor([3.0, 4.5, 6.0, 2.5, 3.0], device=device)
@@ -538,8 +579,10 @@ def main():
     def eval_static(idxs: torch.Tensor):
         model.eval()
         tot = len(idxs)
-        c_sc = c_en = c_la = c_cl = c_hp = c_lv = c_hpl = n_hpl = 0
-        vl_s = sem_s = 0.0
+        if tot == 0:
+            return {"scene": 0.0, "enemy": 0.0, "ladder": 0.0, "cliff": 0.0, "hp": 0.0, "hp_low1": 0.0, "lives": 0.0, "vloss_mae": 0.0, "sem_cos": 0.0, "ev_f1": [0]*5, "senv_sc": 0.0, "senv_lad": 0.0}
+        c_sc = c_en = n_en = c_la = c_cl = c_hp = n_hp = c_lv = n_lv = c_hpl = n_hpl = c_ssc = c_sla = 0
+        vl_s = sem_s = 0.0; n_vl = 0
         ev_tp = torch.zeros(5); ev_fp = torch.zeros(5); ev_fn = torch.zeros(5)
         for st in range(0, tot, 64):
             bi = idxs[st : st + 64]
@@ -547,24 +590,37 @@ def main():
             p1 = P1_q[bi].to(device, dtype=torch.float32) / 255.0
             out = model.encode_static_pair(p0, p1, run_jepa=False)
             c_sc += int((out["scene"].argmax(-1).cpu() == y_scene[bi]).sum())
-            c_en += int((out["enemy"].argmax(-1).cpu() == y_enemy[bi]).sum())
+            c_ssc += int((out["senv_scene"].argmax(-1).cpu() == y_scene[bi]).sum())
+            c_sla += int((out["senv_ladder"].argmax(-1).cpu() == y_lad[bi]).sum())
+            m_en = y_enemy[bi] >= 0
+            if m_en.any():
+                n_en += int(m_en.sum()); c_en += int((out["enemy"].argmax(-1).cpu()[m_en] == y_enemy[bi][m_en]).sum())
             c_la += int((out["ladder"].argmax(-1).cpu() == y_lad[bi]).sum())
             c_cl += int((out["cliff"].argmax(-1).cpu() == y_cliff[bi]).sum())
-            ph = out["hp"].argmax(-1).cpu(); th = y_hp[bi]
-            c_hp += int((ph == th).sum())
-            low = th < 8
-            if low.any():
-                n_hpl += int(low.sum()); c_hpl += int(((ph[low] - th[low]).abs() <= 1).sum())
-            c_lv += int((out["lives"].argmax(-1).cpu() == y_lives[bi]).sum())
-            vl_s += float((out["vloss"].cpu() - y_vloss[bi]).abs().sum())
+            m_hp = y_hp[bi] >= 0
+            if m_hp.any():
+                ph = out["hp"].argmax(-1).cpu()[m_hp]; th = y_hp[bi][m_hp]
+                n_hp += int(m_hp.sum()); c_hp += int((ph == th).sum())
+                low = th < 8
+                if low.any():
+                    n_hpl += int(low.sum()); c_hpl += int(((ph[low] - th[low]).abs() <= 1).sum())
+            m_lv = y_lives[bi] >= 0
+            if m_lv.any():
+                n_lv += int(m_lv.sum()); c_lv += int((out["lives"].argmax(-1).cpu()[m_lv] == y_lives[bi][m_lv]).sum())
+            m_vl = y_vloss[bi] > -50.0
+            if m_vl.any():
+                n_vl += int(m_vl.sum()); vl_s += float((out["vloss"].cpu()[m_vl] - y_vloss[bi][m_vl]).abs().sum())
             sem_s += float((out["z_static"].cpu() * y_txt_q[bi]).sum(-1).sum())
             pe = (out["events"].cpu() > 0.0).float(); te = y_ev[bi]
-            ev_tp += (pe * te).sum(0); ev_fp += (pe * (1 - te)).sum(0); ev_fn += ((1 - pe) * te).sum(0)
+            m_ev = (te >= 0.0).float()
+            te_c = te.clamp(min=0.0)
+            ev_tp += (pe * te_c * m_ev).sum(0); ev_fp += (pe * (1 - te_c) * m_ev).sum(0); ev_fn += ((1 - pe) * te_c * m_ev).sum(0)
         ev_f1 = (2 * ev_tp / (2 * ev_tp + ev_fp + ev_fn + 1e-6)).tolist()
         return {
-            "scene": c_sc / tot, "enemy": c_en / tot, "ladder": c_la / tot, "cliff": c_cl / tot,
-            "hp": c_hp / tot, "hp_low1": c_hpl / max(1, n_hpl), "lives": c_lv / tot,
-            "vloss_mae": vl_s / tot, "sem_cos": sem_s / tot, "ev_f1": [round(x, 2) for x in ev_f1],
+            "scene": c_sc / tot, "enemy": c_en / max(1, n_en), "ladder": c_la / tot, "cliff": c_cl / tot,
+            "hp": c_hp / max(1, n_hp), "hp_low1": c_hpl / max(1, n_hpl), "lives": c_lv / max(1, n_lv),
+            "vloss_mae": vl_s / max(1, n_vl), "sem_cos": sem_s / tot, "ev_f1": [round(x, 2) for x in ev_f1],
+            "senv_sc": c_ssc / tot, "senv_lad": c_sla / tot,
         }
 
     best_score = -1e9
@@ -627,17 +683,45 @@ def main():
                 P1_q[qi].to(device, dtype=torch.float32) / 255.0,
             )
             out_q = model.encode_static_pair(p0, p1, run_jepa=True)
+            t_sc = y_scene[qi].to(device); t_en = y_enemy[qi].to(device)
+            t_la = y_lad[qi].to(device); t_cl = y_cliff[qi].to(device)
+            t_hp = y_hp[qi].to(device); t_lv = y_lives[qi].to(device)
+            t_ev = y_ev[qi].to(device); t_vl = y_vloss[qi].to(device)
+
+            def masked_ce(logits, target):
+                m = target >= 0
+                return F.cross_entropy(logits[m], target[m]) if m.any() else logits.sum() * 0.0
+
+            m_ev = (t_ev >= 0.0).float()
+            bce_raw = F.binary_cross_entropy_with_logits(out_q["events"], t_ev.clamp(min=0.0), pos_weight=ev_pos_w, reduction="none")
+            l_ev = (bce_raw * m_ev).sum() / (m_ev.sum() + 1e-5)
+            m_vl = t_vl > -50.0
+            l_vl = F.smooth_l1_loss(out_q["vloss"][m_vl], t_vl[m_vl]) if m_vl.any() else out_q["vloss"].sum() * 0.0
+
+            # Training-only direct semantic supervision on s_env[0..3] (turns random slots into [Scene, Ladder, Cliff, Enemy]!)
+            senv_u = F.normalize(out_q["s_env"], dim=-1)
+            gram_s = torch.bmm(senv_u, senv_u.transpose(1, 2))
+            off_diag = gram_s - torch.eye(4, device=device).unsqueeze(0)
+            l_senv = (
+                0.8 * F.cross_entropy(out_q["senv_scene"], t_sc)
+                + 0.9 * F.cross_entropy(out_q["senv_ladder"], t_la)
+                + 0.9 * F.cross_entropy(out_q["senv_cliff"], t_cl)
+                + 0.7 * masked_ce(out_q["senv_enemy"], t_en)
+                + 0.15 * F.relu(off_diag.abs() - 0.15).square().mean()
+            )
+
             l_sta = (
-                1.3 * F.cross_entropy(out_q["scene"], y_scene[qi].to(device))
-                + 1.2 * F.cross_entropy(out_q["enemy"], y_enemy[qi].to(device))
-                + 1.5 * F.cross_entropy(out_q["ladder"], y_lad[qi].to(device))
-                + 1.6 * F.cross_entropy(out_q["cliff"], y_cliff[qi].to(device))
-                + 1.0 * F.cross_entropy(out_q["hp"], y_hp[qi].to(device))
-                + 0.8 * F.cross_entropy(out_q["lives"], y_lives[qi].to(device))
-                + 1.4 * F.binary_cross_entropy_with_logits(out_q["events"], y_ev[qi].to(device), pos_weight=ev_pos_w)
-                + 1.6 * F.smooth_l1_loss(out_q["vloss"], y_vloss[qi].to(device))
+                1.3 * F.cross_entropy(out_q["scene"], t_sc)
+                + 1.2 * masked_ce(out_q["enemy"], t_en)
+                + 1.5 * F.cross_entropy(out_q["ladder"], t_la)
+                + 1.6 * F.cross_entropy(out_q["cliff"], t_cl)
+                + 1.0 * masked_ce(out_q["hp"], t_hp)
+                + 0.8 * masked_ce(out_q["lives"], t_lv)
+                + 1.4 * l_ev
+                + 1.6 * l_vl
                 + 1.5 * (1.0 - (out_q["z_static"] * y_txt_q[qi].to(device)).sum(-1)).mean()
                 + 0.8 * out_q["l_jepa"]
+                + 0.75 * l_senv
             )
 
             loss = 0.85 * loss_dyn + 1.15 * l_sta
@@ -650,11 +734,17 @@ def main():
         if ep == 1 or ep % 5 == 0 or ep == args.epochs:
             vc = eval_clauses(va_c)
             vq = eval_static(va_q)
+            vbs = eval_static(va_bs) if len(va_bs) > 0 else None
             sc = (
                 1.2 * vc["mv9_wm"] + 1.0 * vc["sk7_act"] + 1.0 * vc["rev_act"] + 0.8 * vc["walk"]
                 + 1.4 * vq["scene"] + 1.4 * vq["ladder"] + 1.6 * vq["cliff"] + 1.2 * vq["enemy"]
                 + 0.8 * vq["hp"] - 1.2 * vq["vloss_mae"]
+                + 0.6 * (vq["senv_sc"] + vq["senv_lad"])
             )
+            bs_str = ""
+            if vbs is not None:
+                sc += 1.5 * vbs["scene"] + 1.5 * vbs["ladder"] + 1.0 * vbs["cliff"] + 0.5 * (vbs["senv_sc"] + vbs["senv_lad"])
+                bs_str = f" | BS sc={vbs['scene']*100:4.1f}% lad={vbs['ladder']*100:4.1f}% clf={vbs['cliff']*100:4.1f}% senv=({vbs['senv_sc']*100:4.1f}/{vbs['senv_lad']*100:4.1f}%)"
             mark = ""
             if sc > best_score:
                 best_score = sc
@@ -662,20 +752,25 @@ def main():
                 mark = " *"
             print(
                 f"  [Ep {ep:2d}/{args.epochs}] DYN mv9={vc['mv9_wm']*100:4.1f}% sk7={vc['sk7_act']*100:4.1f}% rev={vc['rev_act']*100:4.1f}% walk={vc['walk']*100:4.1f}% | "
-                f"STA sc={vq['scene']*100:4.1f}% lad={vq['ladder']*100:4.1f}% clf={vq['cliff']*100:4.1f}% en={vq['enemy']*100:4.1f}% hp={vq['hp']*100:4.1f}%(low={vq['hp_low1']*100:4.1f}%) vl={vq['vloss_mae']:.3f}{mark}",
+                f"STA sc={vq['scene']*100:4.1f}% lad={vq['ladder']*100:4.1f}% clf={vq['cliff']*100:4.1f}% en={vq['enemy']*100:4.1f}% hp={vq['hp']*100:4.1f}%(low={vq['hp_low1']*100:4.1f}%) vl={vq['vloss_mae']:.3f}{bs_str}{mark}",
                 flush=True,
             )
 
     last_be, last_bh, last_te = eval_clauses(be_c), eval_clauses(bh_c), eval_static(te_q)
+    last_bs = eval_static(va_bs) if len(va_bs) > 0 else None
     model.load_state_dict(best_state)
     best_be, best_bh, best_te = eval_clauses(be_c), eval_clauses(bh_c), eval_static(te_q)
+    best_bs = eval_static(va_bs) if len(va_bs) > 0 else None
 
     print(f"\n=== FINAL DUAL STATIC+DYNAMIC 30-FPS HIPPOCAMPUS BLIND AUDIT (train={time.time()-t0:.1f}s) ===")
     for tag, m in [("BLIND_EXPLORE BEST", best_be), ("BLIND_EXPLORE LAST", last_be),
                    ("BLIND_HUMAN   BEST", best_bh), ("BLIND_HUMAN   LAST", last_bh)]:
         print(f"  [{tag}] mv9_wm={m['mv9_wm']*100:5.1f}% sk7_act={m['sk7_act']*100:5.1f}% rev_act={m['rev_act']*100:5.1f}% walk={m['walk']*100:5.1f}%(blkF1={m['blk_f1']:.2f}) cfMAE={m['cf_mae']:.3f} HCE1={m['hce1_cos']:.3f} txt@3={m['txt3']*100:4.1f}%")
     for tag, m in [("BLIND_STATIC  BEST", best_te), ("BLIND_STATIC  LAST", last_te)]:
-        print(f"  [{tag}] scene={m['scene']*100:5.1f}% enemy={m['enemy']*100:5.1f}% ladder={m['ladder']*100:5.1f}% cliff={m['cliff']*100:5.1f}% hp={m['hp']*100:5.1f}%(low±1={m['hp_low1']*100:4.1f}%) lives={m['lives']*100:5.1f}% vlossMAE={m['vloss_mae']:.3f} HCE1={m['sem_cos']:.3f} evF1={m['ev_f1']}")
+        print(f"  [{tag}] scene={m['scene']*100:5.1f}% enemy={m['enemy']*100:5.1f}% ladder={m['ladder']*100:5.1f}% cliff={m['cliff']*100:5.1f}% hp={m['hp']*100:5.1f}%(low±1={m['hp_low1']*100:4.1f}%) lives={m['lives']*100:5.1f}% vlossMAE={m['vloss_mae']:.3f} HCE1={m['sem_cos']:.3f} senv=({m['senv_sc']*100:4.1f}/{m['senv_lad']*100:4.1f}%) evF1={m['ev_f1']}")
+    if best_bs is not None:
+        for tag, m in [("BLINDSPOT_VAL BEST", best_bs), ("BLINDSPOT_VAL LAST", last_bs)]:
+            print(f"  [{tag}] scene={m['scene']*100:5.1f}% enemy={m['enemy']*100:5.1f}% ladder={m['ladder']*100:5.1f}% cliff={m['cliff']*100:5.1f}% senv=({m['senv_sc']*100:4.1f}/{m['senv_lad']*100:4.1f}%) HCE1={m['sem_cos']:.3f}")
 
     out_pt = Path(args.out_pt)
     out_pt.parent.mkdir(parents=True, exist_ok=True)
