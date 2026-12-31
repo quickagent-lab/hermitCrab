@@ -5784,7 +5784,7 @@ struct PureHcom1ClusterBrain {
     v_repel_b: f32,
     v_sub_gate: [f32; 3],
     v_sub_out: HseqLin,           // 192 -> 128
-    // Stage LTM: First-Class 128D S^{127} Long-Memory Outcome Context (HBRN0006)
+    // Stage LTM: First-Class 128D S^{127} Long-Memory Outcome Context (HBRN0006/7)
     has_ltm: bool,
     ltm_slot_proj: HseqLin,       // 32 -> 64
     ltm_ctx_gate: f32,
@@ -5792,6 +5792,16 @@ struct PureHcom1ClusterBrain {
     ltm_neg_sk: Vec<f32>,         // [7 * 16]
     ltm_pos_mv: Vec<f32>,         // [9 * 16]
     ltm_pos_sk: Vec<f32>,         // [7 * 16]
+    // Stage G: Slow-Thinking Local 64D = 8x8 Non-Commutative GoalOp (HBRN0007)
+    has_goal: bool,
+    goal_enc: Vec<f32>,           // [64 * 256]
+    goal_route_k: Vec<f32>,       // [8 * 64]
+    goal_route_b: [f32; 8],       // [8]
+    goal_op_ml: Vec<f32>,         // [8 * 64]
+    goal_op_mr: Vec<f32>,         // [8 * 64]
+    goal_b_proj: HseqLin,         // 64 -> 64
+    goal_gap_proj: HseqLin,       // 64 -> 64
+    goal_slot_gate: [f32; 2],     // [2]
 }
 
 struct ClusterBrainOut {
@@ -5804,11 +5814,12 @@ struct ClusterBrainOut {
 impl PureHcom1ClusterBrain {
     fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)?;
+        let is_v7 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0007";
         let is_v6 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0006";
         let is_v5 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0005";
         let is_v4 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0004";
         let is_v3 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0003";
-        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6, "Bad HBRN0003/4/5/6 magic");
+        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6 || is_v7, "Bad HBRN0003/4/5/6/7 magic");
         let mut off = 8usize;
         let k_clusters = read_u32(&bytes, &mut off)? as usize;
         let rank = read_u32(&bytes, &mut off)? as usize;
@@ -5820,7 +5831,7 @@ impl PureHcom1ClusterBrain {
         let gv = read_f16_vec(&bytes, &mut off, D)?;
         let mut goal_init = [0.0f32; D]; goal_init.copy_from_slice(&gv);
         let think_layer = read_hcom_v3_f16(&bytes, &mut off, 10)?;
-        let n_act_slots = if is_v6 { 14 } else if is_v5 { 13 } else { 10 };
+        let n_act_slots = if is_v7 { 16 } else if is_v6 { 14 } else if is_v5 { 13 } else { 10 };
         let act_layer = read_hcom_v3_f16(&bytes, &mut off, n_act_slots)?;
         let head_mv9 = HseqLin::read(&bytes, &mut off, 9, D * 2)?;
         let head_sk7 = HseqLin::read(&bytes, &mut off, 7, D * 2)?;
@@ -5838,13 +5849,13 @@ impl PureHcom1ClusterBrain {
         let cl_w2 = read_f16_vec(&bytes, &mut off, k_clusters * (D * 2) * rank)?;
         let cl_mv = read_f16_vec(&bytes, &mut off, k_clusters * 9 * rank)?;
         let cl_sk = read_f16_vec(&bytes, &mut off, k_clusters * 7 * rank)?;
-        let (hab_mv, hab_sk) = if is_v4 || is_v5 || is_v6 {
+        let (hab_mv, hab_sk) = if is_v4 || is_v5 || is_v6 || is_v7 {
             (read_f16_vec(&bytes, &mut off, 9 * 16)?, read_f16_vec(&bytes, &mut off, 7 * 16)?)
         } else {
             (vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16])
         };
         let zlin = |o: usize, i: usize| HseqLin { w: vec![0.0f32; o * i], b: vec![0.0f32; o], out_f: o, in_f: i };
-        let (v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out) = if is_v5 || is_v6 {
+        let (v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out) = if is_v5 || is_v6 || is_v7 {
             let bi = read_f16_vec(&bytes, &mut off, D * D)?;
             let bo = read_f16_vec(&bytes, &mut off, D * D)?;
             let vqg = HseqLin::read(&bytes, &mut off, D, D)?;
@@ -5857,7 +5868,7 @@ impl PureHcom1ClusterBrain {
         } else {
             (vec![0.0f32; D * D], vec![0.0f32; D * D], zlin(D, D), zlin(D, D), 0.0f32, [0.0f32; 3], zlin(D * 2, D * 3))
         };
-        let (ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk) = if is_v6 {
+        let (ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk) = if is_v6 || is_v7 {
             let lsp = HseqLin::read(&bytes, &mut off, D, 32)?;
             let lcg = read_f16_vec(&bytes, &mut off, 1)?[0];
             let lnm = read_f16_vec(&bytes, &mut off, 9 * 16)?;
@@ -5868,14 +5879,30 @@ impl PureHcom1ClusterBrain {
         } else {
             (zlin(D, 32), 0.0f32, vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16], vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16])
         };
-        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003/4/5/6: {} vs {}", off, bytes.len());
+        let (goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate) = if is_v7 {
+            let ge = read_f16_vec(&bytes, &mut off, D * (4 * D))?;
+            let grk = read_f16_vec(&bytes, &mut off, 8 * D)?;
+            let grbv = read_f16_vec(&bytes, &mut off, 8)?;
+            let mut grb = [0.0f32; 8]; grb.copy_from_slice(&grbv);
+            let goml = read_f16_vec(&bytes, &mut off, 8 * D)?;
+            let gomr = read_f16_vec(&bytes, &mut off, 8 * D)?;
+            let gbp = HseqLin::read(&bytes, &mut off, D, D)?;
+            let ggp = HseqLin::read(&bytes, &mut off, D, D)?;
+            let gsgv = read_f16_vec(&bytes, &mut off, 2)?;
+            let gsg = [gsgv[0], gsgv[1]];
+            (ge, grk, grb, goml, gomr, gbp, ggp, gsg)
+        } else {
+            (vec![], vec![], [0.0f32; 8], vec![], vec![], zlin(D, D), zlin(D, D), [0.0f32; 2])
+        };
+        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003/4/5/6/7: {} vs {}", off, bytes.len());
         Ok(Self {
             k_clusters, rank, vis_sta_proj, vis_dyn_proj, txt_sem_proj, act_in_proj, q_in_proj, goal_init,
             think_layer, act_layer, head_mv9, head_sk7, head_next_z, head_stall, head_vloss, head_rec_mv, head_rec_act,
             router_q, cluster_keys, cluster_bias, cluster_slot_focus, cl_w1, cl_b1, cl_w2, cl_mv, cl_sk,
             hab_mv, hab_sk,
-            has_vsub: is_v5 || is_v6, v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out,
-            has_ltm: is_v6, ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk,
+            has_vsub: is_v5 || is_v6 || is_v7, v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out,
+            has_ltm: is_v6 || is_v7, ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk,
+            has_goal: is_v7, goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate,
         })
     }
 
@@ -5956,31 +5983,31 @@ impl PureHcom1ClusterBrain {
 
         // Stage A: Pre-Act 8-Slot Visual Attention Re-Focusing!
         let mut slot_focus = [1.0f32; 8];
-        let mut slots_foc14 = [[0.0f32; D]; 14];
+        let mut slots_foc16 = [[0.0f32; D]; 16];
         for s in 0..8 {
             let mut ds = 0.0f32;
             for c in 0..k_c { ds += w_cl[c] * self.cluster_slot_focus[c * 8 + s]; }
             let gs = 1.0 + ds / (1.0 + ds.abs());
             slot_focus[s] = gs;
-            for j in 0..D { slots_foc14[s][j] = rel_slots[s][j] * gs; }
+            for j in 0..D { slots_foc16[s][j] = rel_slots[s][j] * gs; }
         }
-        slots_foc14[8] = s_sem;
-        slots_foc14[9] = s_hist;
+        slots_foc16[8] = s_sem;
+        slots_foc16[9] = s_hist;
 
-        // Stage V + LTM: ZERO-Softmax GramNestedV + First-Class 128D Long-Memory Context Slot (HBRN0005/6)!
+        // Stage V + LTM + Stage G (Slow-Thinking 8x8 GoalOp): ZERO-Softmax!
         let mut v_sub_feat = [0.0f32; D * 2];
         let x_act = if self.has_vsub {
             let mut z_v = [[0.0f32; D]; 8];
             let mut zu_v = [[0.0f32; D]; 8];
             for s in 0..8 {
-                z_v[s] = matvec64(&self.v_basis_in, &slots_foc14[s]);
+                z_v[s] = matvec64(&self.v_basis_in, &slots_foc16[s]);
                 zu_v[s] = smooth_unit64(&z_v[s]);
             }
             let mut qk_q = [0.0f32; D]; self.v_q_gate.fwd(&x_think, &mut qk_q);
             let mut qk_v = [0.0f32; 8];
             let inv_sd = 1.0 / (D as f32).sqrt();
             for s in 0..8 {
-                let mut kv = [0.0f32; D]; self.v_k_gate.fwd(&slots_foc14[s], &mut kv);
+                let mut kv = [0.0f32; D]; self.v_k_gate.fwd(&slots_foc16[s], &mut kv);
                 let mut dot = 0.0f32;
                 for j in 0..D { dot += kv[j] * qk_q[j]; }
                 qk_v[s] = (dot * inv_sd).max(0.0);
@@ -6038,9 +6065,9 @@ impl PureHcom1ClusterBrain {
             let g1 = self.v_sub_gate[1] / (1.0 + self.v_sub_gate[1].abs());
             let g2 = self.v_sub_gate[2] / (1.0 + self.v_sub_gate[2].abs());
             for d in 0..D {
-                slots_foc14[10][d] = g0 * e_b[d];
-                slots_foc14[11][d] = g1 * e_d[d];
-                slots_foc14[12][d] = g2 * e_pur[d];
+                slots_foc16[10][d] = g0 * e_b[d];
+                slots_foc16[11][d] = g1 * e_d[d];
+                slots_foc16[12][d] = g2 * e_pur[d];
             }
             let mut sub_cat = [0.0f32; D * 3];
             sub_cat[0..D].copy_from_slice(&e_b);
@@ -6054,13 +6081,97 @@ impl PureHcom1ClusterBrain {
                 self.ltm_slot_proj.fwd(&ltm_c, &mut lp);
                 let lp_c = hseq_soft_cap64(&lp, 2.0);
                 let g_ltm = self.ltm_ctx_gate / (1.0 + self.ltm_ctx_gate.abs());
-                for d in 0..D { slots_foc14[13][d] = g_ltm * lp_c[d]; }
-                hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc14, 14)
+                for d in 0..D { slots_foc16[13][d] = g_ltm * lp_c[d]; }
+                if self.has_goal {
+                    // Stage G: Slow-Thinking Local 8x8 GoalOp (s_env[256] -> x_a -> x_b = Op(x_a), x_gap = x_b - x_a)
+                    let mut s_env = [0.0f32; 4 * D];
+                    let mut env_sq = 0.0f32;
+                    for s in 0..4 {
+                        for j in 0..D {
+                            let v = rel_slots[s][j];
+                            s_env[s * D + j] = v;
+                            env_sq += v * v;
+                        }
+                    }
+                    let inv_env = 1.0 / (env_sq + 1e-6).sqrt();
+                    for v in &mut s_env { *v *= inv_env; }
+
+                    let mut xa_r = [0.0f32; D];
+                    for r in 0..D {
+                        let row = &self.goal_enc[r * (4 * D)..(r + 1) * (4 * D)];
+                        let mut acc = 0.0f32;
+                        for c in 0..(4 * D) { acc += row[c] * s_env[c]; }
+                        xa_r[r] = acc;
+                    }
+                    let gx_a = smooth_unit64(&xa_r);
+
+                    let mut gw = [0.0f32; 8];
+                    let mut gw_sum = 0.0f32;
+                    for k in 0..8 {
+                        let row = &self.goal_route_k[k * D..(k + 1) * D];
+                        let mut dot = self.goal_route_b[k];
+                        for j in 0..D { dot += gx_a[j] * row[j]; }
+                        let rv = dot.max(0.0);
+                        gw[k] = rv * rv;
+                        gw_sum += gw[k];
+                    }
+                    let inv_gw = 1.0 / (gw_sum + 1e-5);
+                    let mut ml = [0.0f32; 64];
+                    let mut mr = [0.0f32; 64];
+                    for k in 0..8 {
+                        let wk = gw[k] * inv_gw;
+                        if wk == 0.0 { continue; }
+                        let base = k * 64;
+                        for idx in 0..64 {
+                            ml[idx] += wk * self.goal_op_ml[base + idx];
+                            mr[idx] += wk * self.goal_op_mr[base + idx];
+                        }
+                    }
+                    // X_mr = X_a @ mr (8x8 matmul)
+                    let mut x_mr = [0.0f32; 64];
+                    for i in 0..8 {
+                        for j in 0..8 {
+                            let mut s = 0.0f32;
+                            for p in 0..8 { s += gx_a[i * 8 + p] * mr[p * 8 + j]; }
+                            x_mr[i * 8 + j] = s;
+                        }
+                    }
+                    // Y = ml @ X_a + (I - ml) @ (X_a @ mr)
+                    let mut y_r = [0.0f32; 64];
+                    for i in 0..8 {
+                        for j in 0..8 {
+                            let mut s = 0.0f32;
+                            for p in 0..8 {
+                                let m_ip = ml[i * 8 + p];
+                                let comp_ip = (if i == p { 1.0f32 } else { 0.0f32 }) - m_ip;
+                                s += m_ip * gx_a[p * 8 + j] + comp_ip * x_mr[p * 8 + j];
+                            }
+                            y_r[i * 8 + j] = s;
+                        }
+                    }
+                    let gx_b = smooth_unit64(&y_r);
+                    let mut gx_gap = [0.0f32; D];
+                    for d in 0..D { gx_gap[d] = gx_b[d] - gx_a[d]; }
+
+                    let mut bp_r = [0.0f32; D]; self.goal_b_proj.fwd(&gx_b, &mut bp_r);
+                    let bp_c = hseq_soft_cap64(&bp_r, 2.0);
+                    let mut gp_r = [0.0f32; D]; self.goal_gap_proj.fwd(&gx_gap, &mut gp_r);
+                    let gp_c = hseq_soft_cap64(&gp_r, 2.0);
+                    let gg0 = self.goal_slot_gate[0] / (1.0 + self.goal_slot_gate[0].abs());
+                    let gg1 = self.goal_slot_gate[1] / (1.0 + self.goal_slot_gate[1].abs());
+                    for d in 0..D {
+                        slots_foc16[14][d] = gg0 * bp_c[d];
+                        slots_foc16[15][d] = gg1 * gp_c[d];
+                    }
+                    hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc16, 16)
+                } else {
+                    hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc16[0..14], 14)
+                }
             } else {
-                hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc14[0..13], 13)
+                hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc16[0..13], 13)
             }
         } else {
-            hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc14[0..10], 10)
+            hcom_v3_forward_n(&self.act_layer, &x_think, &slots_foc16[0..10], 10)
         };
         let mut feat = [0.0f32; D * 2];
         feat[0..D].copy_from_slice(&x_think); feat[D..D * 2].copy_from_slice(&x_act);

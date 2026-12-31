@@ -103,6 +103,13 @@ def main():
     ap.add_argument("--reuse-cs", action="store_true", help="Use cs-bin already present on remote 201 without re-uploading")
     ap.add_argument("--cs-weight", type=float, default=0.04)
     ap.add_argument("--cs-decay", type=float, default=0.68)
+    ap.add_argument("--goal-seed-traj", nargs="*", default=[], help="Initial remote long-memory bins for Stage-1 Slow-Thinking GoalOp")
+    ap.add_argument("--goal-blind-traj", nargs="*", default=[], help="Strictly held-out remote blind bins for read-only GoalOp audit")
+    ap.add_argument("--goal-window", type=int, default=6, help="Rolling window of long-memory bins fed to Stage-1 GoalOp")
+    ap.add_argument("--goal-epochs", type=int, default=10)
+    ap.add_argument("--goal-lr", type=float, default=1.8e-3)
+    ap.add_argument("--goal-warmup-first", action="store_true", help="Run Stage-1 frozen-CL138 GoalOp warmup + 0-BIT PASS before PPO loop")
+    ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:16] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
     pw = os.environ.get("HC_201_PASS", "")
@@ -133,6 +140,34 @@ def main():
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
         cs_w = args.cs_weight
+        goal_buf = list(args.goal_seed_traj)
+        blind_flag = ("--goal-blind-traj " + " ".join(args.goal_blind_traj)) if args.goal_blind_traj else ""
+
+        if args.goal_warmup_first and goal_buf:
+            print(f"\n==================== STAGE-1 & 1.5 SLOW-THINKING GOALOP + BRIDGE ALIGN (FROZEN INIT) ====================", flush=True)
+            w_pt_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_goal1.pt"
+            w_hbrn_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_goal1.hbrn"
+            w_par_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_goal1.parity.bin"
+            g_flag = "--goal-traj " + " ".join(goal_buf)
+            cs_w_flag = f"--cs-traj {cs_rel}" if cs_rel else ""
+            unatt_flag = "--unattenuate-goal-slots" if args.unattenuate_goal_slots else ""
+            wcmd = (
+                f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
+                f"--mode goal_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {blind_flag} {unatt_flag} "
+                f"--temp {args.temp} --epochs 16 --goal-lr 1.8e-3 --parity-ref {args.parity_ref} "
+                f"--out-pt {w_pt_rel} --out-hbrn {w_hbrn_rel} --seed 42"
+            )
+            rem.run(wcmd, timeout=240)
+            rem.get(w_hbrn_rel, w_hbrn_rel)
+            rem.get(w_par_rel, w_par_rel)
+            rem.get(w_pt_rel, w_pt_rel)
+            subprocess.run([args.vbin, "--verify-hbrn3", w_hbrn_rel, w_par_rel], check=True)
+            ev0_dir = f"checkpoints/nes_dd2_hermitcrab/cluster30_eval_goal1"
+            subprocess.run([args.vbin, "--play-pure-cluster30", args.rom, args.qarec, args.hseq2, w_hbrn_rel, ev0_dir, "long"], check=True)
+            cur_hbrn = w_hbrn_rel
+            cur_pt_rel = w_pt_rel
+            # CRITICAL: anchor PPO KL to the Stage-1.5 aligned checkpoint (with Slow-Thinking bridge OPEN!) rather than closed-gate CL138!
+            ref_pt_rel = w_pt_rel
 
         for idx, it in enumerate(range(args.start_round, args.start_round + args.rounds)):
             t0 = time.time()
@@ -144,18 +179,25 @@ def main():
             subprocess.run([args.vbin, "--rollout-cluster30-rl", args.rom, args.qarec, args.hseq2, cur_hbrn, tp_local, str(500 + it), str(args.temp)], check=True)
             rem.put(tp_local, tp_rel)
 
+            # Append Fast Thinking's brand-new exploration trajectory into rolling Slow-Thinking long-memory buffer!
+            if goal_buf or args.goal_warmup_first:
+                goal_buf.append(tp_rel)
+                if len(goal_buf) > args.goal_window:
+                    goal_buf = goal_buf[-args.goal_window:]
+
             next_pt_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.pt"
             next_hbrn_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.hbrn"
             next_par_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.parity.bin"
             cs_flag = f"--cs-traj {cs_rel} --cs-weight {eff_cs_w:.4f}" if (cs_rel and eff_cs_w > 0.0) else ""
             ref_a16_flag = "--ref-uses-a16" if args.ref_uses_a16 else ""
+            goal_flag = (f"--goal-traj {' '.join(goal_buf)} --goal-epochs {args.goal_epochs} --goal-lr {args.goal_lr} {blind_flag}") if goal_buf else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} "
+                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {goal_flag} "
                 f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )
-            rem.run(rcmd, timeout=240)
+            rem.run(rcmd, timeout=300)
 
             rem.get(next_hbrn_rel, next_hbrn_rel)
             rem.get(next_par_rel, next_par_rel)

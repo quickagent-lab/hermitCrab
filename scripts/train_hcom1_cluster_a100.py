@@ -38,7 +38,9 @@ from ppo_hcom1_dual30_a100 import load_hrld30, compute_returns_adv
 
 N_SLOTS = 10
 N_V_SUB = 3
-N_ACT_SLOTS = N_SLOTS + N_V_SUB + 1  # 14: 8 visual + sem + hist + [e_B, e_D, e_pur] + s_ltm (ROLE_HISTORY_DONE long-memory context!)
+N_GOAL_SLOTS = 2  # s_goal_b (local bridge B_hat) + s_goal_gap (x_b - x_a missing-relation gap!)
+N_ACT_SLOTS = N_SLOTS + N_V_SUB + 1 + N_GOAL_SLOTS  # 16: 8 visual + sem + hist + [e_B, e_D, e_pur] + s_ltm + [s_goal_b, s_goal_gap]
+K_GOAL_OPS = 8
 K_CLUSTERS = 4
 CLUSTER_RANK = 24
 
@@ -153,6 +155,39 @@ class PureHCOM1ClusterBrain(nn.Module):
             self.ltm_pos_mv.weight.copy_(0.15 * hm_m)
             self.ltm_pos_sk.weight.copy_(0.15 * hs_m)
 
+        # Stage G: Slow-Thinking Local 64D = 8x8 Non-Commutative Abstract Goal Operator (`HBRN0007`, +51.3 KB FP16)
+        # Trained FIRST on long-memory (A, B, C, D) chains in Eye v3's crisp 4x64D `s_env` space (ZERO Softmax, ZERO WRAM!).
+        # Outputs local bridge `x_b = Op(x_a)` and missing-relation gap `x_gap = x_b - x_a` as 2 gated V-bank slots BEFORE sparse clusters!
+        self.goal_enc = nn.Linear(4 * D, D, bias=False)
+        self.goal_dec = nn.Linear(D, 4 * D, bias=False)  # Python Stage-1 training decoder only (not exported to Rust!)
+        self.goal_route_k = nn.Parameter(torch.randn(K_GOAL_OPS, D) * 0.15)
+        self.goal_route_b = nn.Parameter(torch.zeros(K_GOAL_OPS))
+        self.goal_op_ml = nn.Parameter(torch.eye(8).unsqueeze(0).repeat(K_GOAL_OPS, 1, 1) * 0.2 + torch.randn(K_GOAL_OPS, 8, 8) * 0.08)
+        self.goal_op_mr = nn.Parameter(torch.eye(8).unsqueeze(0).repeat(K_GOAL_OPS, 1, 1) * 0.2 + torch.randn(K_GOAL_OPS, 8, 8) * 0.08)
+        self.register_buffer("goal_eye8", torch.eye(8), persistent=False)
+        self.goal_b_proj = nn.Linear(D, D)
+        self.goal_gap_proj = nn.Linear(D, D)
+        nn.init.normal_(self.goal_b_proj.weight, std=0.004); nn.init.zeros_(self.goal_b_proj.bias)
+        nn.init.normal_(self.goal_gap_proj.weight, std=0.004); nn.init.zeros_(self.goal_gap_proj.bias)
+        # Tiny non-zero gate (0.001) + std=0.004 breaks zero-grad saddle while keeping CL138 Boss 0.00% flip at step 0!
+        self.goal_slot_gate = nn.Parameter(torch.full((N_GOAL_SLOTS,), 0.001, dtype=torch.float32))
+
+    def goal_encode_sv(self, s_env_u: torch.Tensor) -> torch.Tensor:
+        return smooth_unit(self.goal_enc(s_env_u))
+
+    def goal_decode_sv(self, x64: torch.Tensor) -> torch.Tensor:
+        return smooth_unit(self.goal_dec(x64))
+
+    def goal_step_op(self, x64: torch.Tensor) -> torch.Tensor:
+        w = F.relu(torch.matmul(x64, self.goal_route_k.t()) + self.goal_route_b.unsqueeze(0)).square()
+        w = w / (w.sum(dim=-1, keepdim=True) + 1e-5)
+        ml = torch.einsum("bk,kij->bij", w, self.goal_op_ml)
+        mr = torch.einsum("bk,kij->bij", w, self.goal_op_mr)
+        X = x64.view(-1, 8, 8)
+        eye8 = self.goal_eye8.unsqueeze(0)
+        Y = torch.bmm(ml, X) + torch.bmm(eye8 - ml, torch.bmm(X, mr))
+        return smooth_unit(Y.reshape(-1, D))
+
     def eff_hab_weights(self):
         w_hm = -F.relu(-self.hab_mv.weight) * self.hab_mv_mask
         w_hs = -F.relu(-self.hab_sk.weight) * self.hab_sk_mask
@@ -234,10 +269,23 @@ class PureHCOM1ClusterBrain(nn.Module):
         g_sub = self.v_sub_gate / (1.0 + self.v_sub_gate.abs()) # [3] in (-1, 1); 0.0 at warm-start!
         sub_slots = torch.stack([g_sub[0] * e_b, g_sub[1] * e_d, g_sub[2] * e_pur], dim=1)  # [B, 3, 64]
 
-        # Append derived V-conflict sub-expressions + Long-Memory Outcome Context slot directly into act_layer's V bank (10 -> 14 slots)!
+        # Append derived V-conflict sub-expressions + Long-Memory Outcome Context + Slow-Thinking 8x8 GoalOp slots into act_layer's V bank (16 slots)!
         g_ltm = self.ltm_ctx_gate / (1.0 + self.ltm_ctx_gate.abs())
         s_ltm = g_ltm * soft_cap64(self.ltm_slot_proj(ltm32.clamp(0.0, 4.0)), 2.0)  # [B, 64]
-        slots_foc = torch.cat([slots_vis_foc, s_sem.unsqueeze(1), s_hist.unsqueeze(1), sub_slots, s_ltm.unsqueeze(1)], dim=1)  # [B, 14, 64]
+
+        # Stage G: Slow-Thinking Local 8x8 GoalOp (abstract local bridge B_hat + missing-relation gap x_b - x_a!)
+        s_env_u = smooth_unit(rel_slots[:, :4, :].reshape(B, 4 * D))
+        gx_a = self.goal_encode_sv(s_env_u)                                          # [B, 64]
+        gx_b = self.goal_step_op(gx_a)                                               # [B, 64]
+        gx_gap = gx_b - gx_a                                                         # [B, 64]
+        g_goal = self.goal_slot_gate / (1.0 + self.goal_slot_gate.abs())             # [2] in (-1, 1)
+        s_goal_b = g_goal[0] * soft_cap64(self.goal_b_proj(gx_b), 2.0)               # [B, 64] slot 14
+        s_goal_gap = g_goal[1] * soft_cap64(self.goal_gap_proj(gx_gap), 2.0)         # [B, 64] slot 15
+
+        slots_foc = torch.cat(
+            [slots_vis_foc, s_sem.unsqueeze(1), s_hist.unsqueeze(1), sub_slots, s_ltm.unsqueeze(1), s_goal_b.unsqueeze(1), s_goal_gap.unsqueeze(1)],
+            dim=1,
+        )  # [B, 16, 64]
 
         x_act = self.act_layer(x_think, slots_foc)
         feat = torch.cat([x_think, x_act], dim=-1)              # [B, 128]
@@ -346,9 +394,9 @@ def export_hbrn3_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s
             wf16(f, p)
 
     with out_hbrn.open("wb") as f:
-        f.write(b"HBRN0006")
+        f.write(b"HBRN0007")
         f.write(struct.pack("<II", m.k_clusters, m.rank))
-        # Shared trunk (act_layer.decays length = 14)
+        # Shared trunk (act_layer.decays length = 16)
         w_lin(f, m.vis_sta_proj); w_lin(f, m.vis_dyn_proj); w_lin(f, m.txt_sem_proj)
         w_lin(f, m.act_in_proj); w_lin(f, m.q_in_proj)
         wf16(f, m.goal_init.view(-1))
@@ -374,7 +422,13 @@ def export_hbrn3_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s
         wf16(f, m.ltm_ctx_gate.view(1))
         wf16(f, m.ltm_neg_mv.weight); wf16(f, m.ltm_neg_sk.weight)
         wf16(f, m.ltm_pos_mv.weight); wf16(f, m.ltm_pos_sk.weight)
-    print(f"[EXPORT-HBRN0006] Wrote {out_hbrn} ({out_hbrn.stat().st_size/1024:.1f} KB FP16)", flush=True)
+        # Stage G: Slow-Thinking Local 8x8 GoalOp (HBRN0007, +51.3 KB FP16)
+        wf16(f, m.goal_enc.weight)
+        wf16(f, m.goal_route_k); wf16(f, m.goal_route_b)
+        wf16(f, m.goal_op_ml); wf16(f, m.goal_op_mr)
+        w_lin(f, m.goal_b_proj); w_lin(f, m.goal_gap_proj)
+        wf16(f, m.goal_slot_gate)
+    print(f"[EXPORT-HBRN0007] Wrote {out_hbrn} ({out_hbrn.stat().st_size/1024:.1f} KB FP16)", flush=True)
 
     par_p = out_hbrn.with_suffix(".parity.bin")
     n = s_rel.size(0)
@@ -469,9 +523,197 @@ def load_compat_sd(model: PureHCOM1ClusterBrain, sd: dict):
     return res
 
 
+def mine_slow_goal_abcd(paths: list[Path], max_per_ep: int = 120, seed: int = 42):
+    """Mine HARD zero-damage wandering dead-end (A, B, C, D) tuples in Eye v3's 4x64D `s_env` space (100% pure pixels!)."""
+    rng = torch.Generator().manual_seed(seed)
+    tr = load_hrld30(paths)
+    N = tr["mv"].size(0)
+    ep, rew, zone, step = tr["ep"], tr["rew"], tr["zone"], tr["step"]
+    sv = smooth_unit(tr["rel"][:, :4, :].reshape(N, 4 * D))
+
+    spans, s0 = [], 0
+    for i in range(1, N):
+        if int(ep[i]) != int(ep[i - 1]) or int(step[i]) <= int(step[i - 1]):
+            spans.append((s0, i))
+            s0 = i
+    spans.append((s0, N))
+
+    wander_by_zone = {z: [] for z in range(5)}
+    for a0, a1 in spans:
+        L = a1 - a0
+        if L < 24:
+            continue
+        er, ez = rew[a0:a1], zone[a0:a1]
+        for t in range(10, L - 10, 2):
+            win = er[t - 10 : t + 10]
+            if float(win.min()) > -0.5 and float(win.max()) < 0.8 and float(win.sum()) <= 0.1:
+                wander_by_zone[int(ez[t])].append(a0 + t)
+    wander_t = {z: torch.tensor(v, dtype=torch.long) for z, v in wander_by_zone.items() if len(v) >= 16}
+
+    idx_a, idx_b, idx_c, idx_d, kind_l, zone_l, ep_l = [], [], [], [], [], [], []
+    n_floor = n_prog = 0
+    for ep_i, (a0, a1) in enumerate(spans):
+        L = a1 - a0
+        if L < 24:
+            continue
+        ep_rew, ep_sv, ep_z = rew[a0:a1], sv[a0:a1], zone[a0:a1]
+        milestones = []
+        for t in range(16, L):
+            if float(ep_rew[t]) >= 8.0:
+                milestones.append((t, 1))
+            elif t % 10 == 0 and float(ep_rew[t - 6 : t + 1].sum()) >= 2.5 and float(ep_rew[t - 6 : t + 1].min()) > -2.0:
+                milestones.append((t, 0))
+        added = 0
+        for t_c, knd in milestones:
+            for dt in (16, 24, 34, 46):
+                t_a = t_c - dt
+                if t_a < 2:
+                    continue
+                t_b = t_a + (dt // 2)
+                if float((ep_sv[t_a] * ep_sv[t_b]).sum()) > 0.94 or float((ep_sv[t_a] * ep_sv[t_c]).sum()) > 0.92:
+                    continue
+                za = int(ep_z[t_a])
+                if za not in wander_t:
+                    continue
+                cand = wander_t[za]
+                perm = cand[torch.randint(0, len(cand), (min(64, len(cand)),), generator=rng)]
+                vc = sv[perm]
+                c_ad = (vc * ep_sv[t_a].unsqueeze(0)).sum(-1)
+                c_bd = (vc * ep_sv[t_b].unsqueeze(0)).sum(-1)
+                c_cd = (vc * ep_sv[t_c].unsqueeze(0)).sum(-1)
+                valid = (c_bd < 0.78) & (c_cd < 0.78)
+                if not valid.any():
+                    continue
+                best_j = int(torch.where(valid, c_ad - 0.35 * c_bd, torch.full_like(c_ad, -9.0)).argmax())
+                idx_a.append(a0 + t_a); idx_b.append(a0 + t_b); idx_c.append(a0 + t_c); idx_d.append(int(perm[best_j]))
+                kind_l.append(knd); zone_l.append(za); ep_l.append(ep_i)
+                if knd == 1: n_floor += 1
+                else: n_prog += 1
+                added += 1
+                if added >= max_per_ep:
+                    break
+            if added >= max_per_ep:
+                break
+
+    if not idx_a:
+        return None
+    ia, ib, ic, id_ = [torch.tensor(x, dtype=torch.long) for x in (idx_a, idx_b, idx_c, idx_d)]
+    return {
+        "sv_a": sv[ia], "sv_b": sv[ib], "sv_c": sv[ic], "sv_d": sv[id_],
+        "kind": torch.tensor(kind_l, dtype=torch.long),
+        "zone": torch.tensor(zone_l, dtype=torch.long),
+        "ep_idx": torch.tensor(ep_l, dtype=torch.long),
+        "n_floor": n_floor, "n_prog": n_prog, "n_spans": len(spans),
+    }
+
+
+@torch.no_grad()
+def eval_slow_goal_op(brain: PureHCOM1ClusterBrain, ds: dict, device, tag: str):
+    if ds is None or len(ds["kind"]) == 0:
+        return {"bd1": 0.0, "bdf1": 0.0, "cd2": 0.0, "margin": 0.0}
+    brain.eval()
+    sa = ds["sv_a"].to(device); sb = ds["sv_b"].to(device); sc = ds["sv_c"].to(device); sd = ds["sv_d"].to(device)
+    xa = brain.goal_encode_sv(sa)
+    xb = brain.goal_step_op(xa)
+    xc = brain.goal_step_op(xb)
+    gb = brain.goal_decode_sv(xb)
+    gc = brain.goal_decode_sv(xc)
+    cb1 = (gb * sb).sum(-1); cc1 = (gb * sc).sum(-1); cd1 = (gb * sd).sum(-1)
+    cc2 = (gc * sc).sum(-1); cd2 = (gc * sd).sum(-1)
+    bd1 = float((cb1 > cd1).float().mean()) * 100.0
+    ord1 = float((cb1 > cc1).float().mean()) * 100.0
+    cd2_acc = float((cc2 > cd2).float().mean()) * 100.0
+    mf = ds["kind"].to(device) == 1
+    bdf1 = float((cb1[mf] > cd1[mf]).float().mean()) * 100.0 if mf.any() else 0.0
+    margin = float((cb1 - cd1).mean())
+    z_t = ds["zone"].to(device)
+    z_parts = []
+    for z in range(5):
+        zm = z_t == z
+        if zm.sum() >= 5:
+            z_parts.append(f"z{z}:{float((cb1[zm] > cd1[zm]).float().mean())*100:.0f}%({int(zm.sum())})")
+    print(
+        f"  [SLOW-GOAL {tag:12s}] N={len(ds['kind']):4d}(fl={int(mf.sum()):3d}) | Hop1 B>D={bd1:5.1f}% (Floor:{bdf1:5.1f}% B>C:{ord1:4.1f}% B-D={margin:+.3f}) | Hop2 C>D={cd2_acc:5.1f}% | {' '.join(z_parts)}",
+        flush=True,
+    )
+    return {"bd1": bd1, "bdf1": bdf1, "cd2": cd2_acc, "margin": margin}
+
+
+def train_slow_goal_stage1(brain: PureHCOM1ClusterBrain, ds_all: dict, device, epochs: int = 25, lr: float = 3.0e-3, blind_ds: dict = None):
+    """Stage 1 Causal Slow-Thinking Trainer: splits ds_all by contiguous episode IDs (85% train / 15% internal-val, ZERO blind leakage!),
+    trains ONLY `GoalOp` core (`goal_enc/dec/route/op_ml/op_mr`), picks best on internal-val, and audits blind read-only!"""
+    if ds_all is None or len(ds_all["kind"]) < 64:
+        print("  [SLOW-GOAL] Too few (A,B,C,D) tuples; skipping Stage-1 update.", flush=True)
+        return False, {"bd1": 0.0, "bdf1": 0.0, "cd2": 0.0, "margin": 0.0}
+    # Episode-disjoint strided split (every 7th episode -> ~14.3% internal-val covering ALL 5 zones evenly, ZERO blind leakage!)
+    m_iv = (ds_all["ep_idx"] % 7) == 6
+    m_tr = ~m_iv
+    if m_iv.sum() < 24 or m_tr.sum() < 64:
+        n = len(ds_all["kind"]); cut = int(n * 0.85)
+        m_tr = torch.arange(n) < cut; m_iv = ~m_tr
+
+    def sub_ds(mask):
+        return {k: (v[mask] if isinstance(v, torch.Tensor) else v) for k, v in ds_all.items()}
+
+    ds_tr, ds_iv = sub_ds(m_tr), sub_ds(m_iv)
+    goal_core_pre = ("goal_enc", "goal_dec", "goal_route_", "goal_op_")
+    params = [p for n, p in brain.named_parameters() if n.startswith(goal_core_pre)]
+    for p in params: p.requires_grad_(True)
+    opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
+
+    sa_t = ds_tr["sv_a"].to(device); sb_t = ds_tr["sv_b"].to(device)
+    sc_t = ds_tr["sv_c"].to(device); sd_t = ds_tr["sv_d"].to(device)
+    Ntr = sa_t.size(0)
+    best_iv = -1.0
+    best_sd = {n: p.detach().cpu().clone() for n, p in brain.named_parameters() if n.startswith(goal_core_pre)}
+
+    for ep in range(1, epochs + 1):
+        brain.train()
+        perm = torch.randperm(Ntr, device=device)
+        for st in range(0, Ntr, 128):
+            bi = perm[st : st + 128]
+            if len(bi) < 16: continue
+            sa, sb, sc, sd = sa_t[bi], sb_t[bi], sc_t[bi], sd_t[bi]
+            xa = brain.goal_encode_sv(sa)
+            xb = brain.goal_step_op(xa)
+            xc = brain.goal_step_op(xb)
+            ga, gb, gc = brain.goal_decode_sv(xa), brain.goal_decode_sv(xb), brain.goal_decode_sv(xc)
+            l_rec = (1.0 - (ga * sa).sum(-1)).square().mean()
+            cb1, cc1, cd1 = (gb * sb).sum(-1), (gb * sc).sum(-1), (gb * sd).sum(-1)
+            cb2, cc2, cd2 = (gc * sb).sum(-1), (gc * sc).sum(-1), (gc * sd).sum(-1)
+            l_h1 = (1.0 - cb1).square().mean() + 2.0 * F.relu(cd1 - cb1 + 0.30).square().mean() + 0.5 * F.relu(cc1 - cb1 + 0.05).square().mean()
+            l_h2 = (1.0 - cc2).square().mean() + 2.0 * F.relu(cd2 - cc2 + 0.30).square().mean() + 0.8 * F.relu(cb2 - cc2 + 0.05).square().mean()
+            loss = 0.5 * l_rec + l_h1 + l_h2
+            opt.zero_grad(); loss.backward()
+            torch.nn.utils.clip_grad_norm_(params, 2.0)
+            opt.step()
+        if ep == epochs or ep % 5 == 0:
+            with torch.no_grad():
+                brain.eval()
+                xa_v = brain.goal_encode_sv(ds_iv["sv_a"].to(device))
+                gb_v = brain.goal_decode_sv(brain.goal_step_op(xa_v))
+                iv_bd = float(((gb_v * ds_iv["sv_b"].to(device)).sum(-1) > (gb_v * ds_iv["sv_d"].to(device)).sum(-1)).float().mean()) * 100.0
+                if iv_bd > best_iv:
+                    best_iv = iv_bd
+                    best_sd = {n: p.detach().cpu().clone() for n, p in brain.named_parameters() if n.startswith(goal_core_pre)}
+
+    # Restore best internal-val Slow-Thinking weights (ZERO blind peeking!)
+    with torch.no_grad():
+        for n, p in brain.named_parameters():
+            if n in best_sd:
+                p.copy_(best_sd[n].to(device))
+    eval_slow_goal_op(brain, ds_tr, device, "INTERNAL-TR")
+    iv_res = eval_slow_goal_op(brain, ds_iv, device, "INTERNAL-VAL")
+    if blind_ds is not None:
+        eval_slow_goal_op(brain, blind_ds, device, "BLIND-ONLY")
+    verified = iv_res["bd1"] >= 78.0
+    print(f"  [SLOW-GOAL GATE] internal_val B>D={iv_res['bd1']:.1f}% (>=78% required) -> verified={verified}", flush=True)
+    return verified, iv_res
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["warmup", "ppo"], required=True)
+    ap.add_argument("--mode", choices=["warmup", "goal_warmup", "ppo"], required=True)
     ap.add_argument("--init-pt", required=True)
     ap.add_argument("--ref-pt", required=True)
     ap.add_argument("--traj", nargs="+", required=True)
@@ -485,6 +727,11 @@ def main():
     ap.add_argument("--gamma", type=float, default=0.96)
     ap.add_argument("--cs-traj", default="", help="Optional pure-pixel ladder/floor-transition common-sense HRLD3001/2 replay bin")
     ap.add_argument("--cs-weight", type=float, default=0.0, help="Auxiliary CE anchor weight on pure-pixel common-sense pack")
+    ap.add_argument("--goal-traj", nargs="*", default=[], help="Long-memory HRLD3003 trajectories for Stage-1 Slow-Thinking GoalOp (A,B,C,D) mining")
+    ap.add_argument("--goal-blind-traj", nargs="*", default=[], help="Strictly held-out blind HRLD3003 trajectories for read-only Slow-Thinking audit (NEVER trained on!)")
+    ap.add_argument("--goal-epochs", type=int, default=10, help="Stage-1 Slow-Thinking GoalOp epochs per round")
+    ap.add_argument("--goal-lr", type=float, default=2.0e-3, help="Stage-1 Slow-Thinking GoalOp LR")
+    ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Set act_layer.decays[14:16]=1.0 so Slow-Thinking GoalOp slots are NOT attenuated by 0.92^14 (~0.29x)!")
     ap.add_argument("--soft-rescale-focus", type=float, default=0.0, help="If >0 and |cluster_slot_focus|_max > val, rescale smoothly to [-val, val] on load")
     ap.add_argument("--ref-uses-a16", action="store_true", help="Pass real prev_a16 to ref_brain (use when ref_pt is CL37+ trained with HRLD3002)")
     ap.add_argument("--align-eye-v2", action="store_true", help="Align brain & GramNestedV onto Eye v2 disentangled s_env[0..3] tokens")
@@ -565,8 +812,141 @@ def main():
                 print(f"  [WARMUP Ep {ep:2d}/{args.epochs}] act_loss={l_act_s/max(1,nb):.3f} self_org={l_reg_s/max(1,nb):.3f} v_sub={[round(x,2) for x in sg]}", flush=True)
         print_emergent_cluster_heatmap(brain, rel_g, zs_g, zd_g, a16_g, qin_g, data["zone"], device)
 
+    elif args.mode == "goal_warmup":
+        # Stage 1 Pure Slow-Thinking Pre-Training: FREEZE 100% of init trunk/cluster weights,
+        # carve out (or refine) the 64D = 8x8 GoalOp abstract relational space from long-memory (A, B, C, D) chains FIRST!
+        for p in brain.parameters():
+            p.requires_grad_(False)
+        if args.unattenuate_goal_slots:
+            with torch.no_grad():
+                old_d = brain.act_layer.decays[0, 14:16].tolist()
+                brain.act_layer.decays[:, 14:16].fill_(1.0)
+                print(f"[UNATTENUATE] act_layer.decays[14:16]: {[round(x,3) for x in old_d]} -> [1.0, 1.0] (3.3x Slow-Thinking slot release!)", flush=True)
+        goal_paths = [Path(p) for p in (args.goal_traj if args.goal_traj else args.traj)]
+        blind_paths = [Path(p) for p in args.goal_blind_traj] if args.goal_blind_traj else []
+        print(f"[STAGE-1 GOAL-WARMUP] Mining (A,B,C,D) from {len(goal_paths)} train bins (blind={len(blind_paths)} bins)...", flush=True)
+        ds_goal = mine_slow_goal_abcd(goal_paths, max_per_ep=120, seed=args.seed)
+        ds_blind = mine_slow_goal_abcd(blind_paths, max_per_ep=120, seed=args.seed + 99) if blind_paths else None
+        goal_ok, _ = train_slow_goal_stage1(brain, ds_goal, device, epochs=args.epochs, lr=args.goal_lr, blind_ds=ds_blind)
+
+        # Stage 1.5: Bridge Alignment (ONLY train goal_b_proj, goal_gap_proj, goal_slot_gate while BOTH GoalOp core AND trunk/clusters stay 100% FROZEN!)
+        ref_b = PureHCOM1ClusterBrain().to(device)
+        load_compat_sd(ref_b, sd)
+        had_goal_in_init = ("goal_enc.weight" in sd)
+        if not had_goal_in_init:
+            with torch.no_grad():
+                ref_b.goal_slot_gate.zero_()
+        ref_b.eval().requires_grad_(False)
+
+        if goal_ok and args.cs_traj and Path(args.cs_traj).exists():
+            print(f"\n[STAGE-1.5 BRIDGE-ALIGN] Aligning ONLY (goal_b_proj, goal_gap_proj, goal_slot_gate) into frozen act_layer V-bank (had_goal={had_goal_in_init})...", flush=True)
+            for p in brain.parameters():
+                p.requires_grad_(False)
+            bridge_pre = ("goal_b_proj", "goal_gap_proj", "goal_slot_gate")
+            br_params = [p for n, p in brain.named_parameters() if n.startswith(bridge_pre)]
+            for p in br_params:
+                p.requires_grad_(True)
+            with torch.no_grad():
+                if not had_goal_in_init:
+                    nn.init.normal_(brain.goal_b_proj.weight, std=0.08); nn.init.zeros_(brain.goal_b_proj.bias)
+                    nn.init.normal_(brain.goal_gap_proj.weight, std=0.08); nn.init.zeros_(brain.goal_gap_proj.bias)
+                    brain.goal_slot_gate.fill_(0.22)
+                elif args.unattenuate_goal_slots:
+                    # Smoothly re-center gate before 3.3x decay boost so initial logits stay close to init checkpoint!
+                    brain.goal_slot_gate.mul_(0.55)
+
+            csd = load_hrld30([Path(args.cs_traj)])
+            cs_n = csd["mv"].size(0)
+            cr = csd["rel"].to(device); czs = csd["zs"].to(device); czd = csd["zd"].to(device)
+            cq = csd["qin"].to(device); cmv = csd["mv"].to(device); csk = csd["sk"].to(device)
+            ca16 = csd["a16"].to(device); ctxt = torch.zeros((cs_n, SEM_DIM), device=device)
+
+            with torch.no_grad():
+                r_pm_l, r_ps_l = [], []
+                for st in range(0, N, 256):
+                    sl = slice(st, st + 256)
+                    ro = ref_b.step_clause(rel_g[sl], zs_g[sl], zd_g[sl], a16_g[sl], z_txt[sl], qin_g[sl], ltm32=ltm32_g[sl])
+                    r_pm_l.append(F.softmax(ro["mv9"] / args.temp, -1))
+                    r_ps_l.append(F.softmax(ro["sk7"] / args.temp, -1))
+                ref_pm_all, ref_ps_all = torch.cat(r_pm_l), torch.cat(r_ps_l)
+
+                ce0_l = []
+                for st in range(0, cs_n, 256):
+                    sl = slice(st, st + 256)
+                    co0 = ref_b.step_clause(cr[sl], czs[sl], czd[sl], ca16[sl], ctxt[sl], cq[sl])
+                    ce0_l.append(F.cross_entropy(co0["mv9"], cmv[sl], reduction="none") + F.cross_entropy(co0["sk7"], csk[sl], reduction="none"))
+                base_cs_ce = float(torch.cat(ce0_l).mean())
+                print(f"  [STAGE-1.5 BASELINE] Frozen init CS action CE = {base_cs_ce:.4f} (N={cs_n})", flush=True)
+
+            pos_m = (adv_g > 0.35) & (data["zone"].to(device) != 4)
+            boss_m = data["zone"].to(device) == 4
+            pos_idx = torch.where(pos_m)[0]
+            boss_idx = torch.where(boss_m)[0]
+            opt_br = torch.optim.AdamW(br_params, lr=2.5e-3, weight_decay=1e-4)
+
+            for ep in range(1, 17):
+                brain.train()
+                perm = torch.randperm(cs_n, device=device)
+                ce_s = klb_s = adv_s = 0.0; nb = 0
+                for st in range(0, cs_n, 128):
+                    ci = perm[st : st + 128]
+                    if len(ci) < 16: continue
+                    co = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci])
+                    l_ce = (F.cross_entropy(co["mv9"], cmv[ci]) + F.cross_entropy(co["sk7"], csk[ci]))
+                    loss = l_ce
+
+                    if pos_idx.numel() >= 32:
+                        pi = pos_idx[torch.randint(0, pos_idx.numel(), (64,), device=device)]
+                        po = brain.step_clause(rel_g[pi], zs_g[pi], zd_g[pi], a16_g[pi], z_txt[pi], qin_g[pi], ltm32=ltm32_g[pi])
+                        l_pos = 0.45 * (F.cross_entropy(po["mv9"], mv_g[pi]) + F.cross_entropy(po["sk7"], sk_g[pi]))
+                        loss = loss + l_pos
+                        adv_s += float(l_pos.detach())
+
+                    if boss_idx.numel() >= 32:
+                        bi = boss_idx[torch.randint(0, boss_idx.numel(), (64,), device=device)]
+                        bo = brain.step_clause(rel_g[bi], zs_g[bi], zd_g[bi], a16_g[bi], z_txt[bi], qin_g[bi], ltm32=ltm32_g[bi])
+                        blm = F.log_softmax(bo["mv9"] / args.temp, -1); bls = F.log_softmax(bo["sk7"] / args.temp, -1)
+                        kl_b = (ref_pm_all[bi] * (torch.log(ref_pm_all[bi] + 1e-8) - blm)).sum(-1).mean() + (
+                            ref_ps_all[bi] * (torch.log(ref_ps_all[bi] + 1e-8) - bls)
+                        ).sum(-1).mean()
+                        loss = loss + 4.5 * kl_b
+                        klb_s += float(kl_b.detach())
+
+                    opt_br.zero_grad(); loss.backward()
+                    torch.nn.utils.clip_grad_norm_(br_params, 1.5)
+                    opt_br.step()
+                    ce_s += float(l_ce.detach()); nb += 1
+                if ep == 1 or ep % 4 == 0 or ep == 16:
+                    gg = (brain.goal_slot_gate / (1.0 + brain.goal_slot_gate.abs())).detach().tolist()
+                    print(f"  [STAGE-1.5 Ep {ep:2d}/16] cs_ce={ce_s/max(1,nb):.4f} (base={base_cs_ce:.4f}) boss_kl={klb_s/max(1,nb):.5f} goal_g=({gg[0]:+.3f},{gg[1]:+.3f})", flush=True)
+
+        # Verify Boss action preservation & per-zone causal Slow-Goal influence!
+        with torch.no_grad():
+            brain.eval()
+            mb = data["zone"] == 4
+            if mb.any():
+                o0 = ref_b.step_clause(rel_g[mb], zs_g[mb], zd_g[mb], a16_g[mb], z_txt[mb], qin_g[mb], ltm32=ltm32_g[mb])
+                o1 = brain.step_clause(rel_g[mb], zs_g[mb], zd_g[mb], a16_g[mb], z_txt[mb], qin_g[mb], ltm32=ltm32_g[mb])
+                fmv = float((o0["mv9"].argmax(-1) != o1["mv9"].argmax(-1)).float().mean()) * 100.0
+                fsk = float((o0["sk7"].argmax(-1) != o1["sk7"].argmax(-1)).float().mean()) * 100.0
+                gg = (brain.goal_slot_gate / (1.0 + brain.goal_slot_gate.abs())).detach().tolist()
+                print(f"  [STAGE-1.5 BOSS CHECK] Boss flip vs init (N={int(mb.sum())}): mv9={fmv:.2f}% sk7={fsk:.2f}% | goal_g=({gg[0]:+.3f},{gg[1]:+.3f})", flush=True)
+            # Measure causal Slow-Goal influence (brain vs zeroed goal_slot_gate) per zone!
+            b_off = copy.deepcopy(brain).eval(); b_off.goal_slot_gate.zero_()
+            z_t = data["zone"]
+            parts = []
+            for z, zn in enumerate(["st", "1f", "2f", "3f", "bs"]):
+                zm = z_t == z
+                if zm.sum() < 16: continue
+                o_on = brain.step_clause(rel_g[zm], zs_g[zm], zd_g[zm], a16_g[zm], z_txt[zm], qin_g[zm], ltm32=ltm32_g[zm])
+                o_of = b_off.step_clause(rel_g[zm], zs_g[zm], zd_g[zm], a16_g[zm], z_txt[zm], qin_g[zm], ltm32=ltm32_g[zm])
+                dm = float((o_on["mv9"].argmax(-1) != o_of["mv9"].argmax(-1)).float().mean()) * 100.0
+                parts.append(f"{zn}:{dm:.1f}%")
+            print(f"  [STAGE-1.5 CAUSAL SLOW->FAST mv9] {' '.join(parts)}", flush=True)
+
     else:
-        # Phase 2: Pure-Visual Balanced PPO on Emergent Weight Clusters + GramNestedV!
+        # Phase 2: Causal Two-Stage Closed Loop!
+        # Step 2.0: Audit exact old_logp parity BEFORE updating GoalOp!
         ref_brain = PureHCOM1ClusterBrain().to(device)
         rck = torch.load(args.ref_pt, map_location="cpu", weights_only=False)
         load_compat_sd(ref_brain, rck["state_dict"] if "state_dict" in rck else rck)
@@ -594,6 +974,32 @@ def main():
             print(f"[PPO-CLUSTER] zones={torch.bincount(data['zone'], minlength=5).tolist()} rew_sum={data['rew'].sum():+.1f} a16_nz={a16_nz:.1f}% ltm_nz={ltm_nz:.1f}% | old_logp diff: mean={lp_diff.mean():.2e} max={lp_diff.max():.2e}", flush=True)
             del be
 
+        # Step 2.1 (STAGE 1 FIRST): Update & Verify Slow-Thinking 8x8 GoalOp on Long-Memory (A, B, C, D) BEFORE Fast Thinking PPO!
+        goal_verified = True
+        if args.goal_traj:
+            goal_paths = [Path(p) for p in args.goal_traj if Path(p).exists()]
+            blind_paths = [Path(p) for p in args.goal_blind_traj if Path(p).exists()] if args.goal_blind_traj else []
+            ds_goal = mine_slow_goal_abcd(goal_paths, max_per_ep=120, seed=args.seed)
+            ds_blind = mine_slow_goal_abcd(blind_paths, max_per_ep=120, seed=args.seed + 99) if blind_paths else None
+            goal_verified, _ = train_slow_goal_stage1(
+                brain, ds_goal, device, epochs=args.goal_epochs, lr=args.goal_lr, blind_ds=ds_blind
+            )
+            # Re-check fresh trajectory only (how much new (A,B,C,D) signal Fast Thinking just discovered!)
+            ds_new = mine_slow_goal_abcd([Path(p) for p in args.traj], max_per_ep=120, seed=args.seed + 7)
+            if ds_new is not None:
+                eval_slow_goal_op(brain, ds_new, device, "FRESH-FAST")
+
+        # Freeze GoalOp core (`goal_enc/dec/route/op_ml/op_mr`) during Stage-2 PPO so PPO noise NEVER corrupts Slow Thinking!
+        goal_core_prefixes = ("goal_enc", "goal_dec", "goal_route_", "goal_op_")
+        goal_bridge_prefixes = ("goal_b_proj", "goal_gap_proj", "goal_slot_gate")
+        for n, p in brain.named_parameters():
+            if n.startswith(goal_core_prefixes):
+                p.requires_grad_(False)
+            elif n.startswith(goal_bridge_prefixes):
+                p.requires_grad_(goal_verified)
+            else:
+                p.requires_grad_(True)
+
         # Optional pure-pixel Ladder Common-Sense + Self-Play Anchor Replay (ZERO WRAM/cheats!)
         cs_pack = None
         if args.cs_traj and args.cs_weight > 0.0 and Path(args.cs_traj).exists():
@@ -606,35 +1012,42 @@ def main():
             )
             print(f"[PPO-CLUSTER] Loaded pure-pixel common-sense+selfplay pack: N={cs_n} weight={args.cs_weight:.3f}", flush=True)
 
-        # Trunk moves gently (0.30x LR), clusters + act_in_proj (1.0x LR), slot_focus (2.0x LR),
-        # GramNestedV Stage V (3.5x LR), LTM slot/gates (8.0x LR), hab_mv/hab_sk (20.0x LR, negative-adv-gated!).
+        # Tamed LRs after CL141-148 causal ablation:
+        #   trunk (0.30x), clusters (1.0x), focus (1.8x), v_sub (1.5x, was 3.5x), ltm (4.0x, was 20x!),
+        #   hab (12.0x), goal_bridge (3.0x ONLY when Slow-Thinking Stage-1 passed!)
         cl_prefixes = ("router_", "cluster_", "cl_", "act_in_proj")
         hab_prefixes = ("hab_mv", "hab_sk")
         vsub_prefixes = ("v_basis_", "v_q_gate", "v_k_gate", "v_repel_b", "v_sub_")
         ltm_prefixes = ("ltm_",)
-        trunk_p = [p for n, p in brain.named_parameters() if not n.startswith(cl_prefixes) and not n.startswith(hab_prefixes) and not n.startswith(vsub_prefixes) and not n.startswith(ltm_prefixes)]
-        focus_p = [p for n, p in brain.named_parameters() if n == "cluster_slot_focus"]
-        hab_p = [p for n, p in brain.named_parameters() if n.startswith(hab_prefixes)]
-        vsub_p = [p for n, p in brain.named_parameters() if n.startswith(vsub_prefixes)]
-        ltm_p = [p for n, p in brain.named_parameters() if n.startswith(ltm_prefixes)]
-        cl_p = [p for n, p in brain.named_parameters() if n.startswith(cl_prefixes) and n != "cluster_slot_focus"]
-        opt = torch.optim.AdamW([
+        all_special = cl_prefixes + hab_prefixes + vsub_prefixes + ltm_prefixes + goal_core_prefixes + goal_bridge_prefixes
+        trunk_p = [p for n, p in brain.named_parameters() if p.requires_grad and not n.startswith(all_special)]
+        focus_p = [p for n, p in brain.named_parameters() if p.requires_grad and n == "cluster_slot_focus"]
+        hab_p = [p for n, p in brain.named_parameters() if p.requires_grad and n.startswith(hab_prefixes)]
+        vsub_p = [p for n, p in brain.named_parameters() if p.requires_grad and n.startswith(vsub_prefixes)]
+        ltm_p = [p for n, p in brain.named_parameters() if p.requires_grad and n.startswith(ltm_prefixes)]
+        goal_br_p = [p for n, p in brain.named_parameters() if p.requires_grad and n.startswith(goal_bridge_prefixes)]
+        cl_p = [p for n, p in brain.named_parameters() if p.requires_grad and n.startswith(cl_prefixes) and n != "cluster_slot_focus"]
+        param_groups = [
             {"params": trunk_p, "lr": args.lr * 0.30},
             {"params": cl_p, "lr": args.lr},
-            {"params": focus_p, "lr": args.lr * 2.0},
-            {"params": vsub_p, "lr": args.lr * 3.5},
-            {"params": ltm_p, "lr": args.lr * 20.0, "weight_decay": 0.0},
-            {"params": hab_p, "lr": args.lr * 20.0, "weight_decay": 0.0},
-        ], weight_decay=2e-4)
+            {"params": focus_p, "lr": args.lr * 1.8},
+            {"params": vsub_p, "lr": args.lr * 1.5},
+            {"params": ltm_p, "lr": args.lr * 4.0, "weight_decay": 0.0},
+            {"params": hab_p, "lr": args.lr * 12.0, "weight_decay": 0.0},
+        ]
+        if goal_br_p:
+            param_groups.append({"params": goal_br_p, "lr": args.lr * 8.0})
+        opt = torch.optim.AdamW(param_groups, weight_decay=2e-4)
 
         # Ensure diagonal habituation & LTM gates stay in biologically clean sign domains!
+        # CRITICAL FIX from CL141-148 ablation: ltm_pos lower bound MUST stay 0.0 (never force >=0.25 which locks Boss combat!).
         with torch.no_grad():
             brain.hab_mv.weight.copy_(brain.hab_mv.weight.clamp(-2.8, -0.35) * brain.hab_mv_mask)
             brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-2.4, -0.15) * brain.hab_sk_mask)
             brain.ltm_neg_mv.weight.copy_(brain.ltm_neg_mv.weight.clamp(-3.0, -0.45) * brain.hab_mv_mask)
             brain.ltm_neg_sk.weight.copy_(brain.ltm_neg_sk.weight.clamp(-2.2, -0.20) * brain.hab_sk_mask)
-            brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 1.2) * brain.hab_mv_mask)
-            brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 1.2) * brain.hab_sk_mask)
+            brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 0.90) * brain.hab_mv_mask)
+            brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 0.90) * brain.hab_sk_mask)
 
         for ep in range(1, args.epochs + 1):
             brain.train()
@@ -691,8 +1104,8 @@ def main():
                     brain.hab_sk.weight.copy_(brain.hab_sk.weight.clamp(-2.4, -0.15) * brain.hab_sk_mask)
                     brain.ltm_neg_mv.weight.copy_(brain.ltm_neg_mv.weight.clamp(-3.0, -0.45) * brain.hab_mv_mask)
                     brain.ltm_neg_sk.weight.copy_(brain.ltm_neg_sk.weight.clamp(-2.2, -0.20) * brain.hab_sk_mask)
-                    brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 1.2) * brain.hab_mv_mask)
-                    brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 1.2) * brain.hab_sk_mask)
+                    brain.ltm_pos_mv.weight.copy_(brain.ltm_pos_mv.weight.clamp(0.0, 0.90) * brain.hab_mv_mask)
+                    brain.ltm_pos_sk.weight.copy_(brain.ltm_pos_sk.weight.clamp(0.0, 0.90) * brain.hab_sk_mask)
                 kl_s += float(kl.detach()); ent_s += float(ent.detach()); cf_s += float(((ratio - 1.0).abs() > args.clip).float().mean()); nb += 1
             hm_v = torch.diagonal(brain.hab_mv.weight[:, :9]).detach()
             hs_d = float(torch.diagonal(brain.hab_sk.weight[:, 9:16]).mean().detach())
@@ -700,7 +1113,8 @@ def main():
             lp_d = float(torch.diagonal(brain.ltm_pos_mv.weight[:, :9]).mean().detach())
             lg_v = float((brain.ltm_ctx_gate / (1.0 + brain.ltm_ctx_gate.abs())).detach())
             sg = (brain.v_sub_gate / (1.0 + brain.v_sub_gate.abs())).detach().tolist()
-            print(f"  [PPO-CL Ep {ep}/{args.epochs}] kl={kl_s/max(1,nb):.4f} ent={ent_s/max(1,nb):.3f} clip={cf_s/max(1,nb)*100:.1f}% cs={cs_s/max(1,nb):.3f} |sf|={float(brain.cluster_slot_focus.detach().abs().max()):.2f} hab(停/左/右={hm_v[0]:+.2f}/{hm_v[3]:+.2f}/{hm_v[4]:+.2f},sk={hs_d:+.2f}) ltm(neg={ln_d:+.2f},pos={lp_d:+.2f},g={lg_v:+.2f}) v_sub=({sg[0]:+.2f},{sg[1]:+.2f},{sg[2]:+.2f})", flush=True)
+            gg = (brain.goal_slot_gate / (1.0 + brain.goal_slot_gate.abs())).detach().tolist()
+            print(f"  [PPO-CL Ep {ep}/{args.epochs}] kl={kl_s/max(1,nb):.4f} ent={ent_s/max(1,nb):.3f} clip={cf_s/max(1,nb)*100:.1f}% cs={cs_s/max(1,nb):.3f} |sf|={float(brain.cluster_slot_focus.detach().abs().max()):.2f} hab(停/左/右={hm_v[0]:+.2f}/{hm_v[3]:+.2f}/{hm_v[4]:+.2f},sk={hs_d:+.2f}) ltm(neg={ln_d:+.2f},pos={lp_d:+.2f},g={lg_v:+.2f}) v_sub=({sg[0]:+.2f},{sg[1]:+.2f},{sg[2]:+.2f}) goal_g=({gg[0]:+.3f},{gg[1]:+.3f})", flush=True)
         print_emergent_cluster_heatmap(brain, rel_g, zs_g, zd_g, a16_g, qin_g, data["zone"], device)
 
     out_pt = Path(args.out_pt)
