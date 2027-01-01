@@ -8105,21 +8105,23 @@ fn run_auto_counterfactual_replay(
                 if st_cnt >= 10 {
                     trigger_reason = Some("deadlock");
                 } else if step >= 75 {
-                    // 2) Pacing/cycle loop: last 60 clauses stayed visually trapped near same scene
+                    // 2) Pacing/cycle loop: stayed visually trapped in the same room over 60..100 clauses (e.g. empty cleared floor after white glove!)
                     let d_end = l2_dist(&xa_hist[step], &xa_hist[step - 60]);
                     let mut d_max = 0.0f32;
                     for k in (step - 55)..=step {
                         let dk = l2_dist(&xa_hist[k], &xa_hist[step - 60]);
                         if dk > d_max { d_max = dk; }
                     }
-                    if d_end < 0.42 && d_max < 0.72 {
+                    let d_long = if step >= 105 { l2_dist(&xa_hist[step], &xa_hist[step - 100]) } else { 9.0 };
+                    if (d_end < 0.48 && d_max < 0.95) || d_long < 0.50 {
                         trigger_reason = Some("loop");
                     }
                 }
             }
 
             if let Some(reason) = trigger_reason {
-                let target_s0 = step.saturating_sub(if reason == "loop" { 40 } else { 30 });
+                // Rewind 65 clauses (13s) before an empty-room loop so S0 lands RIGHT AT / BEFORE the flashing white-glove unlock moment!
+                let target_s0 = step.saturating_sub(if reason == "loop" { 65 } else { 30 });
                 if let Some(snap) = ring.iter().rev().find(|s| s.step <= target_s0).or_else(|| ring.front()).cloned() {
                     // Most frequent non-idle movement action in [snap.step ..= step]
                     let mut cnt = [0usize; 9];
@@ -8262,12 +8264,13 @@ fn run_auto_counterfactual_replay(
                     (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
                 }
             } else {
-                // Counterfactual do(explore alternative cardinal direction) for first 16 clauses, then normal policy
-                if t < 16 {
+                // Counterfactual do(sustained cardinal walk/climb in {LEFT, RIGHT, DOWN, UP}) for 28 clauses (5.6s, full floor climb / screen push!)
+                if t < 28 {
                     let ad = alt_dirs[(b - 12) % alt_dirs.len()];
                     mv_adj[node.a_fail] -= 2.5;
-                    mv_adj[ad] += 2.2;
-                    (sample_cat_temp(&mv_adj, 0.60, &mut rng).0, sample_cat_temp(&sk_adj, 0.65, &mut rng).0)
+                    mv_adj[ad] += 2.8;
+                    sk_adj[0] += 1.6;
+                    (sample_cat_temp(&mv_adj, 0.55, &mut rng).0, sample_cat_temp(&sk_adj, 0.55, &mut rng).0)
                 } else {
                     (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
                 }

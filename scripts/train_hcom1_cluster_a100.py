@@ -930,64 +930,89 @@ def build_causal_kv_tensors(data: dict, brain: PureHCOM1ClusterBrain, device):
     return tok_all, ep_start, y_ttg, w_ep, y_vis_loop, is_futile, is_breakout, xa, dk_audit, y_waste_audit
 
 
-def load_cf_replay_pack(cf_path: Path, brain: PureHCOM1ClusterBrain, device):
-    """Load Same-S0 Save-State Counterfactual Replay Pack (`--auto-counterfactual-replay`) for Within-S0 Causal Precondition Contrast!
-    Computes pure-visual prospective `will_block` (1..16 clauses BEFORE hitting deadlock/death), `will_advance`, and `is_pre_deadlock`,
-    grouped strictly by `gid = ep_id >> 8` so EVERY contrast pair shares the EXACT SAME starting checkpoint S0 (ZERO cross-scene leakage!)."""
-    cfd = load_hrld30([cf_path])
-    raw_bytes = cf_path.read_bytes()
-    tok_cf, eps_cf, y_ttg_cf, w_ep_cf, y_vl_cf, _, _, xa_cf, _, _ = build_causal_kv_tensors(cfd, brain, device)
-    N = cfd["mv"].size(0)
-    ep_l = cfd["ep"].tolist(); st_l = cfd["step"].tolist()
-    done_l = cfd["done"].tolist(); rew_l = cfd["rew"].tolist()
-    spans, s0 = [], 0
-    for i in range(1, N):
-        if ep_l[i] != ep_l[i - 1] or st_l[i] <= st_l[i - 1]:
-            spans.append((s0, i)); s0 = i
-    spans.append((s0, N))
+def load_cf_replay_pack(cf_paths: list[Path], brain: PureHCOM1ClusterBrain, device):
+    """Load one or more Same-S0 Save-State Counterfactual Replay Packs (`--auto-counterfactual-replay`) for Within-S0 Causal Contrast!
+    Supports full 28-clause climb/transition horizon (`d_net28 >= 0.85`) so unlocked ladder climbs right after the flashing white glove
+    are cleanly captured as positive `will_advance` against empty-room pacing `will_block` (ZERO hardcoding!)."""
+    all_rel, all_zs, all_zd, all_qin, all_a16, all_mv, all_sk = [], [], [], [], [], [], []
+    all_tok, all_eps, all_xa, all_wb, all_wa, all_wa_long, all_pre, all_yt, all_we = [], [], [], [], [], [], [], [], []
+    g_tensors = []
+    base_off = 0
+    for pi, cf_path in enumerate(cf_paths):
+        cfd = load_hrld30([cf_path])
+        raw_bytes = cf_path.read_bytes()
+        tok_cf, eps_cf, y_ttg_cf, w_ep_cf, _, _, _, xa_cf, _, _ = build_causal_kv_tensors(cfd, brain, device)
+        N = cfd["mv"].size(0)
+        ep_l = cfd["ep"].tolist(); st_l = cfd["step"].tolist()
+        done_l = cfd["done"].tolist(); rew_l = cfd["rew"].tolist()
+        spans, s0 = [], 0
+        for i in range(1, N):
+            if ep_l[i] != ep_l[i - 1] or st_l[i] <= st_l[i - 1]:
+                spans.append((s0, i)); s0 = i
+        spans.append((s0, N))
 
-    will_block = torch.zeros(N, dtype=torch.float32)
-    will_advance = torch.zeros(N, dtype=torch.float32)
-    is_pre = torch.ones(N, dtype=torch.float32)
-    gid_valid_idx = {}
+        will_block = torch.zeros(N, dtype=torch.float32)
+        will_advance = torch.zeros(N, dtype=torch.float32)
+        is_long_adv = torch.zeros(N, dtype=torch.float32)
+        is_pre = torch.ones(N, dtype=torch.float32)
+        gid_valid_idx = {}
 
-    for a0, a1 in spans:
-        L = a1 - a0
-        if L < 20: continue
-        gid = int(ep_l[a0]) >> 8
-        fork_step = int(round(struct.unpack_from("<f", raw_bytes, 12 + a0 * 3568 + 3556)[0]))
-        exa = xa_cf[a0:a1]
-        d_step = (exa[1:] - exa[:-1]).norm(dim=-1).tolist()
-        is_dl = [0.0] * L
-        run = 0
-        for t in range(L - 1):
-            if d_step[t] <= 0.24:
-                run += 1
-                if run >= 3: is_dl[t] = 1.0
-            else:
-                run = 0
-        for t in range(fork_step, max(fork_step, L - 16)):
-            is_pre[a0 + t] = 0.0 if is_dl[t] > 0.5 else 1.0
-            fut_win = sum(is_dl[t + 1 : min(L, t + 17)])
-            d_net16 = float((exa[min(L - 1, t + 16)] - exa[t]).norm())
-            d_net8 = float((exa[min(L - 1, t + 8)] - exa[t]).norm())
-            die_soon = any(done_l[a0 + u] > 0.5 and rew_l[a0 + u] < -1.0 for u in range(t, min(L, t + 14)))
-            if fut_win >= 6.0 or (is_dl[t] > 0.5 and d_net8 < 0.30) or die_soon:
-                will_block[a0 + t] = 1.0
-                gid_valid_idx.setdefault(gid, []).append(a0 + t)
-            elif fut_win <= 1.0 and d_net16 >= 0.75 and d_net8 >= 0.42:
-                will_advance[a0 + t] = 1.0
-                gid_valid_idx.setdefault(gid, []).append(a0 + t)
+        for a0, a1 in spans:
+            L = a1 - a0
+            if L < 20: continue
+            gid = int(ep_l[a0]) >> 8
+            fork_step = int(round(struct.unpack_from("<f", raw_bytes, 12 + a0 * 3568 + 3556)[0]))
+            exa = xa_cf[a0:a1]
+            d_step = (exa[1:] - exa[:-1]).norm(dim=-1).tolist()
+            is_dl = [0.0] * L
+            run = 0
+            for t in range(L - 1):
+                if d_step[t] <= 0.24:
+                    run += 1
+                    if run >= 3: is_dl[t] = 1.0
+                else:
+                    run = 0
+            for t in range(fork_step, max(fork_step, L - 16)):
+                is_pre[a0 + t] = 0.0 if is_dl[t] > 0.5 else 1.0
+                fut_win = sum(is_dl[t + 1 : min(L, t + 17)])
+                d_net8 = float((exa[min(L - 1, t + 8)] - exa[t]).norm())
+                d_net16 = float((exa[min(L - 1, t + 16)] - exa[t]).norm())
+                d_net28 = float((exa[min(L - 1, t + 28)] - exa[t]).norm())
+                die_soon = any(done_l[a0 + u] > 0.5 and rew_l[a0 + u] < -1.0 for u in range(t, min(L, t + 14)))
+                # Also catch empty-room pacing loop over 28 clauses (high similarity back to start without advancing)
+                if fut_win >= 6.0 or (is_dl[t] > 0.5 and d_net8 < 0.30) or die_soon or (t + 28 < L and d_net28 < 0.32 and d_net16 < 0.38):
+                    will_block[a0 + t] = 1.0
+                    gid_valid_idx.setdefault(gid, []).append(base_off + a0 + t)
+                elif (fut_win <= 2.0 and d_net28 >= 0.85 and d_net16 >= 0.35):
+                    # Full sustained 28-clause floor-climb / screen-transition progress (captures unlocked ladder climbs after white glove!)
+                    will_advance[a0 + t] = 1.0
+                    is_long_adv[a0 + t] = 1.0
+                    gid_valid_idx.setdefault(gid, []).append(base_off + a0 + t)
+                elif (fut_win <= 1.0 and d_net16 >= 0.75 and d_net8 >= 0.42):
+                    will_advance[a0 + t] = 1.0
+                    gid_valid_idx.setdefault(gid, []).append(base_off + a0 + t)
 
-    g_tensors = [torch.tensor(v, dtype=torch.long, device=device) for g, v in sorted(gid_valid_idx.items()) if len(v) >= 32]
-    print(f"[CF-CAUSAL-PACK] Loaded {cf_path}: N={N} groups={len(g_tensors)} will_block={int(will_block.sum())} will_advance={int(will_advance.sum())}", flush=True)
+        all_rel.append(cfd["rel"]); all_zs.append(cfd["zs"]); all_zd.append(cfd["zd"])
+        all_qin.append(cfd["qin"]); all_a16.append(cfd["a16"]); all_mv.append(cfd["mv"]); all_sk.append(cfd["sk"])
+        all_tok.append(tok_cf); all_eps.append(eps_cf + base_off); all_xa.append(xa_cf)
+        all_wb.append(will_block); all_wa.append(will_advance); all_wa_long.append(is_long_adv); all_pre.append(is_pre)
+        all_yt.append(y_ttg_cf); all_we.append(w_ep_cf)
+        for g, v in sorted(gid_valid_idx.items()):
+            if len(v) >= 32:
+                g_tensors.append(torch.tensor(v, dtype=torch.long, device=device))
+        base_off += N
+
+    tot_wb = int(sum(x.sum().item() for x in all_wb))
+    tot_wa = int(sum(x.sum().item() for x in all_wa))
+    tot_wl = int(sum(x.sum().item() for x in all_wa_long))
+    print(f"[CF-CAUSAL-PACK] Loaded {len(cf_paths)} packs: N={base_off} groups={len(g_tensors)} will_block={tot_wb} will_advance={tot_wa} (long28={tot_wl})", flush=True)
     return {
-        "rel": cfd["rel"].to(device), "zs": cfd["zs"].to(device), "zd": cfd["zd"].to(device),
-        "qin": cfd["qin"].to(device), "a16": cfd["a16"].to(device),
-        "mv": cfd["mv"].to(device), "sk": cfd["sk"].to(device),
-        "tok": tok_cf.to(device), "eps": eps_cf.to(device), "xa": xa_cf.to(device),
-        "wb": will_block.to(device), "wa": will_advance.to(device), "pre": is_pre.to(device),
-        "yt": y_ttg_cf.to(device), "we": w_ep_cf.to(device),
+        "rel": torch.cat(all_rel).to(device), "zs": torch.cat(all_zs).to(device), "zd": torch.cat(all_zd).to(device),
+        "qin": torch.cat(all_qin).to(device), "a16": torch.cat(all_a16).to(device),
+        "mv": torch.cat(all_mv).to(device), "sk": torch.cat(all_sk).to(device),
+        "tok": torch.cat(all_tok).to(device), "eps": torch.cat(all_eps).to(device), "xa": torch.cat(all_xa).to(device),
+        "wb": torch.cat(all_wb).to(device), "wa": torch.cat(all_wa).to(device), "wa_long": torch.cat(all_wa_long).to(device),
+        "pre": torch.cat(all_pre).to(device), "yt": torch.cat(all_yt).to(device), "we": torch.cat(all_we).to(device),
         "groups": g_tensors,
     }
 
@@ -996,8 +1021,8 @@ def compute_cf_causal_loss(brain: PureHCOM1ClusterBrain, cf_pack: dict, temp: fl
     """Within-S0 Causal Precondition Contrast ("去成分找不同"):
       1. Trains `ctx_eff_out(feat_out)` on prospective `will_block` (2x weight on PRE-deadlock frames!) vs `will_advance`
       2. Mines Same-Anchor Same-Action pairs (`cos(xa_i, xa_j) > 0.85 & mv_i == mv_j`) strictly INSIDE the same S0 group!
-      3. Directly shapes policy (`mv9` / `sk7`) within S0: suppresses doomed `will_block` actions BEFORE climbing,
-         reinforces sibling `will_advance` breakthrough actions from the exact same S0!"""
+      3. Balanced Within-S0 Causal Policy Shaping: suppresses doomed `will_block` actions (0.50) AND strongly reinforces
+         sibling `will_advance` breakthroughs (0.55, 1.5x on sustained 28-clause floor climbs / screen transitions!)."""
     groups = cf_pack["groups"]
     if not groups:
         z = torch.tensor(0.0, device=device)
@@ -1013,13 +1038,12 @@ def compute_cf_causal_loss(brain: PureHCOM1ClusterBrain, cf_pack: dict, temp: fl
     )
     eff9 = brain.ctx_eff_out(F.relu(brain.ctx_eff_fc1(o["feat_out"])))
     mv_s = cf_pack["mv"][sel]; sk_s = cf_pack["sk"][sel]
-    wb_s = cf_pack["wb"][sel]; wa_s = cf_pack["wa"][sel]; pre_s = cf_pack["pre"][sel]
+    wb_s = cf_pack["wb"][sel]; wa_s = cf_pack["wa"][sel]; wal_s = cf_pack["wa_long"][sel]; pre_s = cf_pack["pre"][sel]
     eff_a = eff9.gather(1, mv_s.unsqueeze(1)).squeeze(1)
 
     pre_w = torch.where(pre_s > 0.5, 2.0, 1.0)
     l_eff = (F.binary_cross_entropy_with_logits(eff_a, wb_s, reduction="none") * pre_w).mean()
 
-    # Same-Anchor Same-Action "去成分找不同" Contrastive Margin strictly inside same S0 group!
     ib = torch.nonzero((wb_s > 0.5) & (pre_s > 0.5), as_tuple=False).squeeze(-1)
     ia = torch.nonzero(wa_s > 0.5, as_tuple=False).squeeze(-1)
     l_con = torch.tensor(0.0, device=device)
@@ -1030,17 +1054,18 @@ def compute_cf_causal_loss(brain: PureHCOM1ClusterBrain, cf_pack: dict, temp: fl
             diff = eff_a[ib].unsqueeze(1) - eff_a[ia].unsqueeze(0)
             l_con = F.softplus(1.5 - diff)[pm].mean()
 
-    # Direct Within-S0 Causal Policy Shaping (prospective pre-deadlock avoidance + sibling breakthrough reinforcement)
     l_pol = torch.tensor(0.0, device=device)
     if policy_weight > 0.0:
         bm = wb_s > 0.5
         am = wa_s > 0.5
         if bm.sum() >= 4:
             pm_b = F.softmax(o["mv9"][bm] / temp, dim=-1)
-            l_pol = l_pol + 0.8 * pm_b.gather(1, mv_s[bm].unsqueeze(1)).mean()
+            l_pol = l_pol + 0.50 * pm_b.gather(1, mv_s[bm].unsqueeze(1)).mean()
         if am.sum() >= 4:
-            l_pol = l_pol + 0.35 * (F.cross_entropy(o["mv9"][am], mv_s[am]) + 0.5 * F.cross_entropy(o["sk7"][am], sk_s[am]))
-        # Also include terminal TTG from death branches in same S0!
+            w_adv = torch.where(wal_s[am] > 0.5, 1.5, 1.0)
+            ce_mv = F.cross_entropy(o["mv9"][am], mv_s[am], reduction="none")
+            ce_sk = F.cross_entropy(o["sk7"][am], sk_s[am], reduction="none")
+            l_pol = l_pol + 0.55 * (w_adv * (ce_mv + 0.5 * ce_sk)).mean()
         yt_s = cf_pack["yt"][sel]
         if (yt_s > 0.05).any():
             vt = yt_s * 1.15 - 0.15
@@ -1266,7 +1291,7 @@ def main():
     ap.add_argument("--cs-weight", type=float, default=0.0, help="Auxiliary CE anchor weight on pure-pixel common-sense pack")
     ap.add_argument("--cliff-traj", default="", help="Optional pure-pixel 2F cliff fast-GameOver vs safe counterfactual HRLD3004 bin")
     ap.add_argument("--ladder-traj", default="", help="Optional pure-visual locked-ladder action-futility vs breakout counterfactual HRLD3004 bin")
-    ap.add_argument("--cf-traj", default="", help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bin for Within-S0 Causal Precondition Contrast")
+    ap.add_argument("--cf-traj", nargs="*", default=[], help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bins for Within-S0 Causal Precondition Contrast")
     ap.add_argument("--goal-traj", nargs="*", default=[], help="Long-memory HRLD3003/4 trajectories for Stage-1 Slow-Thinking GoalOp (A,B,C,D) mining")
     ap.add_argument("--goal-blind-traj", nargs="*", default=[], help="Strictly held-out blind HRLD3003/4 trajectories for read-only audit (NEVER trained on!)")
     ap.add_argument("--goal-epochs", type=int, default=10, help="Stage-1 Slow-Thinking GoalOp epochs per round")
@@ -1491,8 +1516,9 @@ def main():
         print(f"[KV-WARMUP HBRN0010 WIN={KV_MAX_M}] Train N={N_kv} ttg_nz={int((y_ttg_tr > 0.05).sum())} vis_loop={int(y_vl_tr.sum())} futile={int(is_fut_tr.sum())} breakout={int(is_brk_tr.sum())} (read-only audit dk={torch.bincount(dk_tr_aud, minlength=4).tolist()})", flush=True)
 
         cf_pack_kw = None
-        if args.cf_traj and Path(args.cf_traj).exists():
-            cf_pack_kw = load_cf_replay_pack(Path(args.cf_traj), brain, device)
+        cf_paths_kw = [Path(p) for p in args.cf_traj if Path(p).exists()]
+        if cf_paths_kw:
+            cf_pack_kw = load_cf_replay_pack(cf_paths_kw, brain, device)
 
         # Frozen init reference for clean uniform KL anchor (ltm32=0 matching HBRN0010!)
         ref_b = PureHCOM1ClusterBrain().to(device)
@@ -1717,8 +1743,9 @@ def main():
             print(f"[PPO-HBRN0010] Loaded pure-visual locked-ladder counterfactual pack: N={lf_n} futile={int(lf_fut.sum())} breakout={int(lf_brk.sum())}", flush=True)
 
         cf_causal_pack = None
-        if args.cf_traj and Path(args.cf_traj).exists():
-            cf_causal_pack = load_cf_replay_pack(Path(args.cf_traj), brain, device)
+        cf_paths_ppo = [Path(p) for p in args.cf_traj if Path(p).exists()]
+        if cf_paths_ppo:
+            cf_causal_pack = load_cf_replay_pack(cf_paths_ppo, brain, device)
 
         cl_prefixes = ("router_", "cluster_", "cl_")
         hab_prefixes = ("hab_mv", "hab_sk")

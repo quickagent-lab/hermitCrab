@@ -124,8 +124,8 @@ def main():
     ap.add_argument("--kv-warmup-first", action="store_true", help="Run Stage-K Relational KV Cache warmup + 0-BIT PASS before PPO loop")
     ap.add_argument("--cliff-bin", default="", help="Optional pure-pixel 2F cliff counterfactual HRLD3004 bin")
     ap.add_argument("--ladder-bin", default="", help="Optional pure-visual locked-ladder futility/breakout counterfactual HRLD3004 bin")
-    ap.add_argument("--cf-bin", default="", help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bin")
-    ap.add_argument("--reuse-cf", action="store_true", help="Reuse cf-bin already present on remote 201 without re-uploading")
+    ap.add_argument("--cf-bin", nargs="*", default=[], help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bins")
+    ap.add_argument("--reuse-cf", action="store_true", help="Reuse cf-bin files already present on remote 201 without re-uploading")
     ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:17] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
@@ -166,14 +166,15 @@ def main():
             print(f"[SYNC] Uploading locked-ladder counterfactual lesson {args.ladder_bin} -> {ladder_rel}...", flush=True)
             rem.put(args.ladder_bin, ladder_rel)
 
-        cf_replay_rel = ""
-        if args.cf_bin:
-            cf_replay_rel = f"data/{Path(args.cf_bin).name}"
-            if not args.reuse_cf and Path(args.cf_bin).exists():
-                print(f"[SYNC] Uploading Same-S0 counterfactual replay pack {args.cf_bin} -> {cf_replay_rel}...", flush=True)
-                rem.put(args.cf_bin, cf_replay_rel)
+        cf_replay_rels = []
+        for cfb in args.cf_bin:
+            rel_p = f"data/{Path(cfb).name}"
+            if not args.reuse_cf and Path(cfb).exists():
+                print(f"[SYNC] Uploading Same-S0 counterfactual replay pack {cfb} -> {rel_p}...", flush=True)
+                rem.put(cfb, rel_p)
             elif args.reuse_cf:
-                print(f"[SYNC] Reusing remote Same-S0 counterfactual pack {cf_replay_rel} on {args.host}", flush=True)
+                print(f"[SYNC] Reusing remote Same-S0 counterfactual pack {rel_p} on {args.host}", flush=True)
+            cf_replay_rels.append(rel_p)
 
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
@@ -216,7 +217,7 @@ def main():
             cs_w_flag = f"--cs-traj {cs_rel}" if cs_rel else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if cliff_rel else ""
             ld_flag = f"--ladder-traj {ladder_rel}" if ladder_rel else ""
-            cfr_flag = f"--cf-traj {cf_replay_rel}" if cf_replay_rel else ""
+            cfr_flag = ("--cf-traj " + " ".join(cf_replay_rels)) if cf_replay_rels else ""
             kcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
                 f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {cfr_flag} {blind_flag} "
@@ -258,7 +259,7 @@ def main():
             goal_flag = (f"--goal-traj {' '.join(goal_buf)} --goal-epochs {args.goal_epochs} --goal-lr {args.goal_lr} {blind_flag}") if goal_buf else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if (cliff_rel and eff_cs_w > 0.0) else ""
             ld_flag = f"--ladder-traj {ladder_rel}" if (ladder_rel and eff_cs_w > 0.0) else ""
-            cfr_flag = f"--cf-traj {cf_replay_rel}" if cf_replay_rel else ""
+            cfr_flag = ("--cf-traj " + " ".join(cf_replay_rels)) if cf_replay_rels else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
                 f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {cfr_flag} {goal_flag} "
