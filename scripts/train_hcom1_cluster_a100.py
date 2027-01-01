@@ -828,6 +828,8 @@ def build_causal_kv_tensors(data: dict, brain: PureHCOM1ClusterBrain, device):
     y_ttg = torch.zeros(N, dtype=torch.float32)
     w_ep = torch.ones(N, dtype=torch.float32)
     y_vis_loop = torch.zeros(N, dtype=torch.float32)
+    is_futile = torch.zeros(N, dtype=torch.float32)
+    is_breakout = torch.zeros(N, dtype=torch.float32)
     dk_audit = torch.zeros(N, dtype=torch.long)
     y_waste_audit = torch.zeros(N, dtype=torch.float32)
 
@@ -857,12 +859,27 @@ def build_causal_kv_tensors(data: dict, brain: PureHCOM1ClusterBrain, device):
                 y_ttg[a0 + t] = 0.45 * yf + 0.55 * ys
                 w_ep[a0 + t] = sp_w
 
-        # 3) Pure Eye-v3 visual-sentence self-revisit / dead-end loop target (ZERO 16x12, ZERO rew!)
+        # 3) Pure Eye-v3 visual-sentence self-revisit + Intrinsic Action-Futility & Sustained Breakout Detection (ZERO 16x12, ZERO rew, ZERO action rules!)
         sim = torch.matmul(exa, exa.t())
+        last_fut_t = -999
+        last_fut_m = -1
         for t in range(16, L):
             lo = max(0, t - 36); hi = t - 8
+            cur_m = int(emv[t])
+            d_fwd4 = float((exa[min(L - 1, t + 4)] - exa[t]).norm())
+            d_fwd6 = float((exa[min(L - 1, t + 6)] - exa[t]).norm())
             if float(sim[t, lo:hi].max()) > 0.92 and float(sim[t, t - 8 : t].mean()) > 0.91:
                 y_vis_loop[a0 + t] = 1.0
+                rep_m = int((emv[max(0, t - 5) : t + 1] == cur_m).sum())
+                if rep_m >= 3 and d_fwd4 < 0.34:
+                    is_futile[a0 + t] = 1.0
+                    last_fut_t = t
+                    last_fut_m = cur_m
+            # Sustained breakout: within 14 clauses after a self-detected futile action, switching to a DIFFERENT action
+            # that actually produces sustained visual subtraction change (`||x_{t+4}-x_t|| >= 0.30` or `||x_{t+6}-x_t|| >= 0.36`)!
+            if is_futile[a0 + t] < 0.5 and last_fut_t >= 0 and (1 <= (t - last_fut_t) <= 14):
+                if cur_m != last_fut_m and (d_fwd4 >= 0.30 or d_fwd6 >= 0.36):
+                    is_breakout[a0 + t] = 1.0
 
         # 4) READ-ONLY audit labels (strictly for blind diagnostics printouts, NEVER in training loss!)
         has_ep_ev5 = float(ev5_raw[a0:a1].abs().sum()) > 0.5
@@ -906,7 +923,7 @@ def build_causal_kv_tensors(data: dict, brain: PureHCOM1ClusterBrain, device):
                 kv_raw[a0 + t, pad:] = tok144[idx_t]
                 kv_age[a0 + t, pad:] = ((t - idx_t).float() / 64.0).clamp(0.0, 2.0)
 
-    return kv_raw, kv_age, y_ttg, w_ep, y_vis_loop, xa, dk_audit, y_waste_audit
+    return kv_raw, kv_age, y_ttg, w_ep, y_vis_loop, is_futile, is_breakout, xa, dk_audit, y_waste_audit
 
 
 def mine_slow_goal_clean(pos_paths: list[Path], neg_paths: list[Path], max_per_ep: int = 120, seed: int = 42):
@@ -1018,7 +1035,7 @@ def mine_slow_goal_clean(pos_paths: list[Path], neg_paths: list[Path], max_per_e
 
 
 @torch.no_grad()
-def compute_local_causal_adv(data: dict, xa: torch.Tensor, p_ttg: torch.Tensor, y_vis_loop: torch.Tensor, brain: PureHCOM1ClusterBrain, device):
+def compute_local_causal_adv(data: dict, xa: torch.Tensor, p_ttg: torch.Tensor, y_vis_loop: torch.Tensor, is_futile: torch.Tensor, is_breakout: torch.Tensor, brain: PureHCOM1ClusterBrain, device):
     """100% LOCAL CAUSAL CREDIT ASSIGNMENT — ZERO gamma=0.96 smearing! ZERO rz-mean cross-contamination! ZERO 16x12 fake rewards!
       1. Local Mortality Spike (learned purely from terminal Game Over TTG!): punishes ONLY the exact step that spiked danger,
          rewards ONLY the exact step that escaped danger; terminal Game Over credits ONLY the final 12 clauses!
@@ -1068,8 +1085,12 @@ def compute_local_causal_adv(data: dict, xa: torch.Tensor, p_ttg: torch.Tensor, 
                 dt = (L - 1) - t
                 if dt < 12:
                     a_val -= 2.0 * math.exp(-dt / 4.5) * sp_w
-            # (2) Local pure-visual dead-end / loop credit (ZERO 16x12!)
-            if vl[t] > 0.5 and t + 4 < L:
+            # (2) Local pure-visual dead-end / Intrinsic Action-Futility Self-Penalty & Breakout (ZERO 16x12, ZERO action rules!)
+            if is_futile[a0 + t] > 0.5:
+                a_val -= 1.15
+            elif is_breakout[a0 + t] > 0.5:
+                a_val += 1.25
+            elif vl[t] > 0.5 and t + 4 < L:
                 if vl[t + 4] > 0.5:
                     a_val -= 0.55
                 else:
@@ -1121,6 +1142,7 @@ def main():
     ap.add_argument("--cs-traj", default="", help="Optional pure-pixel ladder/floor-transition common-sense HRLD3001/2 replay bin")
     ap.add_argument("--cs-weight", type=float, default=0.0, help="Auxiliary CE anchor weight on pure-pixel common-sense pack")
     ap.add_argument("--cliff-traj", default="", help="Optional pure-pixel 2F cliff fast-GameOver vs safe counterfactual HRLD3004 bin")
+    ap.add_argument("--ladder-traj", default="", help="Optional pure-visual locked-ladder action-futility vs breakout counterfactual HRLD3004 bin")
     ap.add_argument("--goal-traj", nargs="*", default=[], help="Long-memory HRLD3003/4 trajectories for Stage-1 Slow-Thinking GoalOp (A,B,C,D) mining")
     ap.add_argument("--goal-blind-traj", nargs="*", default=[], help="Strictly held-out blind HRLD3003/4 trajectories for read-only audit (NEVER trained on!)")
     ap.add_argument("--goal-epochs", type=int, default=10, help="Stage-1 Slow-Thinking GoalOp epochs per round")
@@ -1336,10 +1358,13 @@ def main():
         if args.cliff_traj and Path(args.cliff_traj).exists():
             kv_paths.append(Path(args.cliff_traj))
             print(f"[KV-WARMUP] Including pure-terminal 2F cliff fast-GameOver video lesson: {args.cliff_traj}", flush=True)
+        if args.ladder_traj and Path(args.ladder_traj).exists():
+            kv_paths.append(Path(args.ladder_traj))
+            print(f"[KV-WARMUP] Including pure-visual locked-ladder futility/breakout video lesson: {args.ladder_traj}", flush=True)
         tr_kv = load_hrld30(kv_paths)
         N_kv = tr_kv["mv"].size(0)
-        kv_raw_tr, kv_age_tr, y_ttg_tr, w_ep_tr, y_vl_tr, xa_tr, dk_tr_aud, _ = build_causal_kv_tensors(tr_kv, brain, device)
-        print(f"[KV-WARMUP ZERO-EVENT] Train N={N_kv} ttg_nz={int((y_ttg_tr > 0.05).sum())} vis_loop={int(y_vl_tr.sum())} (read-only audit dk={torch.bincount(dk_tr_aud, minlength=4).tolist()})", flush=True)
+        kv_raw_tr, kv_age_tr, y_ttg_tr, w_ep_tr, y_vl_tr, is_fut_tr, is_brk_tr, xa_tr, dk_tr_aud, _ = build_causal_kv_tensors(tr_kv, brain, device)
+        print(f"[KV-WARMUP ZERO-EVENT] Train N={N_kv} ttg_nz={int((y_ttg_tr > 0.05).sum())} vis_loop={int(y_vl_tr.sum())} futile={int(is_fut_tr.sum())} breakout={int(is_brk_tr.sum())} (read-only audit dk={torch.bincount(dk_tr_aud, minlength=4).tolist()})", flush=True)
 
         # Frozen init reference for clean uniform KL anchor (ltm32=0 matching HBRN0009!)
         ref_b = PureHCOM1ClusterBrain().to(device)
@@ -1353,6 +1378,7 @@ def main():
         l_tr = torch.zeros((N_kv, 32), device=device)  # HBRN0009: ZERO hand-coded ltm32!
         mv_tr = tr_kv["mv"].to(device); sk_tr = tr_kv["sk"].to(device)
         yt_tr = y_ttg_tr.to(device); we_tr = w_ep_tr.to(device); yv_tr = y_vl_tr.to(device)
+        fut_tr = is_fut_tr.to(device); brk_tr = is_brk_tr.to(device)
         zt_tr = torch.zeros((N_kv, SEM_DIM), device=device)
 
         with torch.no_grad():
@@ -1384,15 +1410,21 @@ def main():
                 # 2) 100% Pure Eye-v3 visual-sentence self-revisit detection (ZERO 16x12, ZERO rew!)
                 loop_logit = brain.ctx_loop_head(o["ctx_raw"]).squeeze(-1)
                 l_loop = F.binary_cross_entropy_with_logits(loop_logit, yv_tr[bi])
-                # 3) Clean uniform KL anchor + fast-GameOver doomed-action avoidance!
+                # 3) Clean uniform KL anchor (zeroed on futile/breakout!) + fast-GameOver avoidance + Intrinsic Self-Penalty!
                 lm = F.log_softmax(o["mv9"] / args.temp, -1); ls = F.log_softmax(o["sk7"] / args.temp, -1)
-                kl_u = (ref_pm_kv[bi] * (torch.log(ref_pm_kv[bi] + 1e-8) - lm)).sum(-1).mean() + (
+                kl_m = ((fut_tr[bi] < 0.5) & (brk_tr[bi] < 0.5)).float()
+                kl_vec = (ref_pm_kv[bi] * (torch.log(ref_pm_kv[bi] + 1e-8) - lm)).sum(-1) + (
                     ref_ps_kv[bi] * (torch.log(ref_ps_kv[bi] + 1e-8) - ls)
-                ).sum(-1).mean()
+                ).sum(-1)
+                kl_u = (kl_m * kl_vec).mean()
                 fm = yt_tr[bi] >= 0.45
                 l_avoid = lm[fm].exp().gather(1, mv_tr[bi][fm].unsqueeze(1)).mean() if fm.sum() >= 4 else torch.tensor(0.0, device=device)
+                ft_m = fut_tr[bi] > 0.5
+                l_self_pen = lm[ft_m].exp().gather(1, mv_tr[bi][ft_m].unsqueeze(1)).mean() if ft_m.sum() >= 4 else torch.tensor(0.0, device=device)
+                bk_m = brk_tr[bi] > 0.5
+                l_breakout = F.cross_entropy(o["mv9"][bk_m], mv_tr[bi][bk_m]) if bk_m.sum() >= 4 else torch.tensor(0.0, device=device)
                 l_alive_kv = F.relu(0.15 - o["kv_w"].sum(dim=1)).square().mean()
-                loss = 2.5 * l_vloss + 0.8 * l_loop + 1.2 * l_avoid + 0.8 * kl_u + 0.3 * l_alive_kv
+                loss = 2.5 * l_vloss + 0.8 * l_loop + 1.2 * l_avoid + 1.0 * l_self_pen + 0.45 * l_breakout + 0.8 * kl_u + 0.3 * l_alive_kv
                 opt_kv.zero_grad(); loss.backward()
                 torch.nn.utils.clip_grad_norm_(kv_params, 1.5)
                 opt_kv.step()
@@ -1406,7 +1438,7 @@ def main():
             bl_paths = [Path(p) for p in args.goal_blind_traj if Path(p).exists()]
             if bl_paths:
                 bl = load_hrld30(bl_paths)
-                kv_rb, kv_ab, _, _, yv_b, _, dk_b, yw_b = build_causal_kv_tensors(bl, brain, device)
+                kv_rb, kv_ab, _, _, yv_b, _, _, _, dk_b, yw_b = build_causal_kv_tensors(bl, brain, device)
                 Nb = bl["mv"].size(0)
                 brain.eval()
                 vl_l, lp_l, wa_l, age_l = [], [], [], []
@@ -1449,9 +1481,10 @@ def main():
             for p in be.parameters(): p.copy_(p.half().float())
             for b in be.buffers():
                 if b.is_floating_point(): b.copy_(b.half().float())
-            kv_raw_data, kv_age_data, y_ttg_data, w_ep_data, y_vl_data, xa_data, _, _ = build_causal_kv_tensors(data, be, device)
+            kv_raw_data, kv_age_data, y_ttg_data, w_ep_data, y_vl_data, is_fut_data, is_brk_data, xa_data, _, _ = build_causal_kv_tensors(data, be, device)
             kv_raw_g = kv_raw_data.to(device); kv_age_g = kv_age_data.to(device)
             y_ttg_g = y_ttg_data.to(device); w_ep_g = w_ep_data.to(device); y_vl_g = y_vl_data.to(device)
+            is_fut_g = is_fut_data.to(device); is_brk_g = is_brk_data.to(device)
             lps, ref_pm_l, ref_ps_l, pt_l = [], [], [], []
             for st in range(0, N, 256):
                 sl = slice(st, st + 256)
@@ -1473,7 +1506,7 @@ def main():
             p_ttg_pred = torch.cat(pt_l)
             ref_pm, ref_ps = torch.cat(ref_pm_l), torch.cat(ref_ps_l)
             a16_nz = float((a16_g.abs().sum(dim=-1) > 0).float().mean()) * 100.0
-            print(f"[PPO-HBRN0009] zones={torch.bincount(data['zone'], minlength=5).tolist()} ttg_nz={int((y_ttg_data > 0.05).sum())} vis_loop={int(y_vl_data.sum())} a16_nz={a16_nz:.1f}% | old_logp diff: mean={lp_diff.mean():.2e} max={lp_diff.max():.2e}", flush=True)
+            print(f"[PPO-HBRN0009] zones={torch.bincount(data['zone'], minlength=5).tolist()} ttg_nz={int((y_ttg_data > 0.05).sum())} vis_loop={int(y_vl_data.sum())} futile={int(is_fut_data.sum())} breakout={int(is_brk_data.sum())} a16_nz={a16_nz:.1f}% | old_logp diff: mean={lp_diff.mean():.2e} max={lp_diff.max():.2e}", flush=True)
             del be
 
         # Step 2.1 (STAGE 1 FIRST): Clean ZERO-FAKE-FLOOR GoalOp Update!
@@ -1489,7 +1522,7 @@ def main():
                 )
 
         # Step 2.2: 100% LOCAL CAUSAL CREDIT ASSIGNMENT (ZERO gamma=0.96, ZERO rz-mean!)
-        adv_local = compute_local_causal_adv(data, xa_data, p_ttg_pred, y_vl_data, brain, device)
+        adv_local = compute_local_causal_adv(data, xa_data, p_ttg_pred, y_vl_data, is_fut_data, is_brk_data, brain, device)
         adv_g = adv_local.to(device)
 
         # Step 2.3: Protect Shared Perceptual Trunk (NO cross-sentence overwriting!)
@@ -1520,7 +1553,7 @@ def main():
         cliff_pack = None
         if args.cliff_traj and Path(args.cliff_traj).exists():
             cfd = load_hrld30([Path(args.cliff_traj)])
-            cf_kr, cf_ka, cf_yt, cf_we, cf_yv, _, _, _ = build_causal_kv_tensors(cfd, brain, device)
+            cf_kr, cf_ka, cf_yt, cf_we, cf_yv, _, _, _, _, _ = build_causal_kv_tensors(cfd, brain, device)
             cf_n = cfd["mv"].size(0)
             cliff_pack = (
                 cfd["rel"].to(device), cfd["zs"].to(device), cfd["zd"].to(device),
@@ -1530,6 +1563,20 @@ def main():
                 torch.zeros((cf_n, SEM_DIM), device=device),
             )
             print(f"[PPO-HBRN0009] Loaded pure-terminal 2F cliff counterfactual pack: N={cf_n} ttg_nz={int((cf_yt > 0.05).sum())}", flush=True)
+
+        ladder_pack = None
+        if args.ladder_traj and Path(args.ladder_traj).exists():
+            lfd = load_hrld30([Path(args.ladder_traj)])
+            lf_kr, lf_ka, _, _, lf_yv, lf_fut, lf_brk, _, _, _ = build_causal_kv_tensors(lfd, brain, device)
+            lf_n = lfd["mv"].size(0)
+            ladder_pack = (
+                lfd["rel"].to(device), lfd["zs"].to(device), lfd["zd"].to(device),
+                lfd["qin"].to(device), lfd["mv"].to(device), lfd["sk"].to(device),
+                lfd["a16"].to(device), torch.zeros((lf_n, 32), device=device),
+                lf_kr.to(device), lf_ka.to(device), lf_yv.to(device), lf_fut.to(device), lf_brk.to(device),
+                torch.zeros((lf_n, SEM_DIM), device=device),
+            )
+            print(f"[PPO-HBRN0009] Loaded pure-visual locked-ladder counterfactual pack: N={lf_n} futile={int(lf_fut.sum())} breakout={int(lf_brk.sum())}", flush=True)
 
         cl_prefixes = ("router_", "cluster_", "cl_")
         hab_prefixes = ("hab_mv", "hab_sk")
@@ -1577,7 +1624,7 @@ def main():
                 new_lp = lm.gather(1, mv_g[bi].unsqueeze(1)).squeeze(1) + ls.gather(1, sk_g[bi].unsqueeze(1)).squeeze(1)
                 ratio = torch.exp((new_lp - olp_g[bi]).clamp(-5.0, 5.0))
                 l_ppo = -torch.min(ratio * adv_g[bi], ratio.clamp(1.0 - args.clip, 1.0 + args.clip) * adv_g[bi]).mean()
-                kl_w = torch.where(hab_mag > 0.3, torch.zeros_like(hab_mag), torch.ones_like(hab_mag))
+                kl_w = torch.where((hab_mag > 0.3) | (is_fut_g[bi] > 0.5) | (is_brk_g[bi] > 0.5), torch.zeros_like(hab_mag), torch.ones_like(hab_mag))
                 kl_vec = (ref_pm[bi] * (torch.log(ref_pm[bi] + 1e-8) - lm)).sum(-1) + (ref_ps[bi] * (torch.log(ref_ps[bi] + 1e-8) - ls)).sum(-1)
                 kl = (kl_w * kl_vec).mean()
                 ent = -(pm * lm).sum(-1).mean() - (ps * ls).sum(-1).mean()
@@ -1589,12 +1636,16 @@ def main():
                     + 0.15 * F.relu(sf_w.abs() - 1.2).square().mean()
                     + 0.005 * sf_w.square().mean()
                 )
-                # 100% Pure Terminal TTG & Pure Visual-Revisit self-supervision (ZERO hp/lv/score/16x12!)
+                # 100% Pure Terminal TTG + Pure Visual-Revisit + Intrinsic Self-Penalty on futile repeated actions!
                 v_tgt = y_ttg_g[bi] * 1.15 - 0.15
                 l_vloss = (w_ep_g[bi] * (1.0 + 5.0 * y_ttg_g[bi]) * (o["vloss"] - v_tgt).square()).mean()
                 l_loop = F.binary_cross_entropy_with_logits(brain.ctx_loop_head(o["ctx_raw"]).squeeze(-1), y_vl_g[bi])
                 l_alive_kv = F.relu(0.15 - o["kv_w"].sum(dim=1)).square().mean()
-                loss = l_ppo + args.kl_coef * kl - args.ent_coef * ent + 0.18 * l_org + l_foc_div + 0.35 * l_vloss + 0.15 * l_loop + 0.15 * l_alive_kv
+                ft_m = is_fut_g[bi] > 0.5
+                l_self_pen = pm[ft_m].gather(1, mv_g[bi][ft_m].unsqueeze(1)).mean() if ft_m.sum() >= 4 else torch.tensor(0.0, device=device)
+                bk_m = is_brk_g[bi] > 0.5
+                l_breakout = F.cross_entropy(o["mv9"][bk_m], mv_g[bi][bk_m]) if bk_m.sum() >= 4 else torch.tensor(0.0, device=device)
+                loss = l_ppo + args.kl_coef * kl - args.ent_coef * ent + 0.18 * l_org + l_foc_div + 0.35 * l_vloss + 0.15 * l_loop + 0.15 * l_alive_kv + 0.30 * l_self_pen + 0.12 * l_breakout
                 vl_s += float(l_vloss.detach())
 
                 if cs_pack is not None:
@@ -1620,6 +1671,20 @@ def main():
                     l_cf_a = (F.cross_entropy(fo["mv9"][sf_m], cfmv[fi][sf_m]) + F.cross_entropy(fo["sk7"][sf_m], cfsk[fi][sf_m])) if sf_m.sum() >= 4 else torch.tensor(0.0, device=device)
                     l_cf_av = F.softmax(fo["mv9"][dm_m] / args.temp, -1).gather(1, cfmv[fi][dm_m].unsqueeze(1)).mean() if dm_m.sum() >= 4 else torch.tensor(0.0, device=device)
                     loss = loss + 0.20 * l_cf_v + 0.04 * l_cf_a + 0.12 * l_cf_av
+
+                if ladder_pack is not None:
+                    lfr, lfzs, lfzd, lfq, lfmv, lfsk, lfa16, lfltm, lfkr, lfka, lfyv, lffut, lfbrk, lftxt = ladder_pack
+                    li = torch.randint(0, lfmv.size(0), (min(64, lfmv.size(0)),), device=device)
+                    lo = brain.step_clause(
+                        lfr[li], lfzs[li], lfzd[li], lfa16[li], lftxt[li], lfq[li],
+                        ltm32=lfltm[li], kv_raw=lfkr[li], kv_age=lfka[li],
+                    )
+                    l_lf_lp = F.binary_cross_entropy_with_logits(brain.ctx_loop_head(lo["ctx_raw"]).squeeze(-1), lfyv[li])
+                    lfm = lffut[li] > 0.5
+                    lbm = lfbrk[li] > 0.5
+                    l_lf_sp = F.softmax(lo["mv9"][lfm] / args.temp, -1).gather(1, lfmv[li][lfm].unsqueeze(1)).mean() if lfm.sum() >= 2 else torch.tensor(0.0, device=device)
+                    l_lf_bk = F.cross_entropy(lo["mv9"][lbm], lfmv[li][lbm]) if lbm.sum() >= 2 else torch.tensor(0.0, device=device)
+                    loss = loss + 0.10 * l_lf_lp + 0.40 * l_lf_sp + 0.25 * l_lf_bk
 
                 opt.zero_grad(); loss.backward()
                 torch.nn.utils.clip_grad_norm_(brain.parameters(), 1.2)

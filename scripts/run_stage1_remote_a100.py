@@ -111,6 +111,7 @@ def main():
     ap.add_argument("--goal-warmup-first", action="store_true", help="Run Stage-1 frozen-CL138 GoalOp warmup + 0-BIT PASS before PPO loop")
     ap.add_argument("--kv-warmup-first", action="store_true", help="Run Stage-K Relational KV Cache warmup + 0-BIT PASS before PPO loop")
     ap.add_argument("--cliff-bin", default="", help="Optional pure-pixel 2F cliff counterfactual HRLD3004 bin")
+    ap.add_argument("--ladder-bin", default="", help="Optional pure-visual locked-ladder futility/breakout counterfactual HRLD3004 bin")
     ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:17] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
@@ -144,6 +145,12 @@ def main():
             cliff_rel = f"data/{Path(args.cliff_bin).name}"
             print(f"[SYNC] Uploading 2F cliff counterfactual lesson {args.cliff_bin} -> {cliff_rel}...", flush=True)
             rem.put(args.cliff_bin, cliff_rel)
+
+        ladder_rel = ""
+        if args.ladder_bin and Path(args.ladder_bin).exists():
+            ladder_rel = f"data/{Path(args.ladder_bin).name}"
+            print(f"[SYNC] Uploading locked-ladder counterfactual lesson {args.ladder_bin} -> {ladder_rel}...", flush=True)
+            rem.put(args.ladder_bin, ladder_rel)
 
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
@@ -185,9 +192,10 @@ def main():
             g_flag = "--goal-traj " + " ".join(goal_buf)
             cs_w_flag = f"--cs-traj {cs_rel}" if cs_rel else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if cliff_rel else ""
+            ld_flag = f"--ladder-traj {ladder_rel}" if ladder_rel else ""
             kcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {blind_flag} "
+                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {blind_flag} "
                 f"--temp {args.temp} --epochs 16 --parity-ref {args.parity_ref} "
                 f"--out-pt {k_pt_rel} --out-hbrn {k_hbrn_rel} --seed 42"
             )
@@ -225,9 +233,10 @@ def main():
             ref_a16_flag = "--ref-uses-a16" if args.ref_uses_a16 else ""
             goal_flag = (f"--goal-traj {' '.join(goal_buf)} --goal-epochs {args.goal_epochs} --goal-lr {args.goal_lr} {blind_flag}") if goal_buf else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if (cliff_rel and eff_cs_w > 0.0) else ""
+            ld_flag = f"--ladder-traj {ladder_rel}" if (ladder_rel and eff_cs_w > 0.0) else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {goal_flag} "
+                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {goal_flag} "
                 f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )

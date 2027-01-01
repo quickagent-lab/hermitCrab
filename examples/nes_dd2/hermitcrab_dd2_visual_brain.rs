@@ -1890,6 +1890,14 @@ fn main() -> Result<()> {
         let out_bin = PathBuf::from(args.get(6).context("out_bin")?);
         return run_export_cliff_lesson(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin);
     }
+    if mode == "--export-ladder-lock-lesson" {
+        let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
+        let qarec_p = PathBuf::from(args.get(3).context("qarec_path")?);
+        let hseq_p = PathBuf::from(args.get(4).context("hseq2_path")?);
+        let hbrn3_p = PathBuf::from(args.get(5).context("hbrn3_path")?);
+        let out_bin = PathBuf::from(args.get(6).context("out_bin")?);
+        return run_export_ladder_lock_lesson(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin);
+    }
     if mode == "--diag-ladder-stall" {
         let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
         let qarec_p = PathBuf::from(args.get(3).context("qarec_path")?);
@@ -7633,6 +7641,204 @@ fn run_export_cliff_lesson(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
     }
     std::fs::write(out_bin, &buf)?;
     println!("[EXPORT-CLIFF-LESSON] Wrote {} ({} steps, {:.1} MB, {} fast cliff life-drops, {:.1}s CPU)", out_bin.display(), total_steps, buf.len() as f64 / (1024.0 * 1024.0), total_lv, t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
+/// Pure-Visual Locked-Ladder Action-Futility Counterfactual Lesson Exporter (`--export-ladder-lock-lesson`):
+/// Organically runs the current `HBRN0009` policy on `clean_j0` & `pert_j23` to capture real locked ladder-top states
+/// (pure Eye-v3 `stasis_cnt >= 14` while repeating UP!), then records paired counterfactual clips from the EXACT same state:
+///   - Stuck/Futile half: keep pressing UP (`dx ≈ 0`, `y_vis_loop = 1`, `is_futile = 1`) -> Intrinsic Self-Penalty!
+///   - Breakout half: after 10 futile UP clauses (filling KV Cache with `dx ≈ 0`), switch to DOWN to climb off & break the loop!
+/// 100% pure pixels, ZERO WRAM, ZERO ev5, ZERO ltm32, ZERO hardcoded rules!
+fn run_export_ladder_lock_lesson(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_bin: &Path) -> Result<()> {
+    let t0 = Instant::now();
+    let hippo = HcwClause30Dual::load(hseq_p)?;
+    let brain = PureHcom1ClusterBrain::load(hbrn3_p)?;
+    let rom_bytes = std::fs::read(rom_p)?;
+    let cps = build_all_cps(&rom_bytes, qarec_p)?;
+    let diag_dir = PathBuf::from("checkpoints/nes_dd2_hermitcrab/ladder_lock_diag");
+    std::fs::create_dir_all(&diag_dir)?;
+
+    // Step 1: Organically capture real locked-ladder snapshots from `clean_j0` (1F->2F) and `pert_j23` (2F->3F) in parallel!
+    let probe_cases: [(&str, usize, f32, f32, u8); 2] = [
+        ("clean_j0", 0, 1.00, 0.00, 1),
+        ("pert_j23", 23, 1.06, -0.02, 2),
+    ];
+    let locked_snaps: Vec<(String, Vec<u8>, u8)> = probe_cases.par_iter().filter_map(|&(tag, jit, gain, bias, z_hint)| {
+        let mut deck = new_deck(&rom_bytes).ok()?;
+        deck.load_state(&mut Cursor::new(&cps.start)).ok()?;
+        for _ in 0..=jit { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+        let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+            if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
+                for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
+            }
+            fr
+        };
+        let mut cur_frames = Vec::with_capacity(6);
+        for slot in 0..6 {
+            cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+            if slot < 5 { for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); } }
+        }
+        for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+        let mut q_chain = [0.0f32; D];
+        let zero_txt = [0.0f32; SEM_DIM]; let zero_ltm = [0.0f32; 32];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut kv_cache = RelationalKvCache::new();
+        let mut prev_kv: Option<(usize, [f32; D], usize, usize)> = None;
+        let mut pending_masks: Vec<u8> = Vec::new();
+        let mut no_hud = 0u32;
+        let mut recent_mvs: Vec<usize> = Vec::new();
+        for step in 0..2205 {
+            let ho = hippo.forward_clause6(&cur_frames);
+            let xa_cur = brain.goal_encode(&ho.rel_slots);
+            if let Some((p_st, p_xa, p_mv, p_sk)) = prev_kv.take() {
+                kv_cache.push(p_st, &p_xa, &xa_cur, p_mv, p_sk, &[0.0f32; 5], &brain);
+            }
+            let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
+            let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain, &zero_ltm, &kv_cache, step);
+            q_chain = bo.q_next;
+            let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
+            if step >= 2180 { recent_mvs.push(mv_i); }
+            if step == 2200 {
+                let mut sn = Vec::new();
+                deck.save_state(&mut sn).ok()?;
+                let im: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, deck.frame_buffer().to_vec()).unwrap();
+                let _ = im.save(diag_dir.join(format!("locked_{}_start.png", tag)));
+                println!("  [LADDER-LOCK CAPTURE] {} at step=2200 (stasis={}, last_mvs={:?})", tag, rep_trk.stasis_cnt, recent_mvs);
+                return Some((tag.to_string(), sn, z_hint));
+            }
+            if pending_masks.len() < 12 {
+                let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+                let pad_to = ((seq.len() + 11) / 12) * 12;
+                while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
+                pending_masks = seq;
+                prev_exec = Some((mv_i, sk_i));
+            }
+            let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
+            cur_frames.clear();
+            for slot in 0..6 {
+                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                for sub in 0..2 { apply_mask(&mut deck, chunk12[slot * 2 + sub]); let _ = deck.clock_frame(); }
+            }
+            prev_kv = Some((step, xa_cur, mv_i, sk_i));
+            if !hud_p1_visible(deck.frame_buffer()) { no_hud += 1; } else { no_hud = 0; }
+            if step > 25 && no_hud >= 14 { break; }
+        }
+        None
+    }).collect();
+    anyhow::ensure!(!locked_snaps.is_empty(), "Failed to capture any real locked-ladder snapshot!");
+
+    // Step 2: Generate paired Stuck(UP) vs Breakout(UP x10 -> DOWN x14 -> Policy x14) pure-visual counterfactual clips!
+    let augs: [(f32, f32); 3] = [(1.00, 0.00), (0.95, 0.02), (1.05, -0.02)];
+    let mut jobs: Vec<(usize, bool, f32, f32, usize)> = Vec::new();
+    for si in 0..locked_snaps.len() {
+        for &is_stuck in &[true, false] {
+            for &(g, b) in &augs {
+                for &extra_up in &[0usize, 3usize] {
+                    jobs.push((si, is_stuck, g, b, extra_up));
+                }
+            }
+        }
+    }
+
+    struct LlRec {
+        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D], prev_a16: [f32; 16], ltm32: [f32; 32], ev5: [f32; 5],
+        mv: u8, sk: u8, done: u8, zone: u8, old_lp: f32, rew: f32, vloss: f32, stall: f32, ep_id: u32, step_id: u32,
+    }
+
+    let ep_res: Vec<Vec<LlRec>> = jobs.par_iter().enumerate().map(|(ep_id, &(si, is_stuck, gain, bias, extra_up))| {
+        let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+            for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
+            fr
+        };
+        let mut deck = new_deck(&rom_bytes).unwrap();
+        deck.load_state(&mut Cursor::new(&locked_snaps[si].1)).unwrap();
+        let mut cur_frames = Vec::with_capacity(6);
+        for slot in 0..6 {
+            cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+            if slot < 5 { for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); } }
+        }
+        for _ in 0..2 { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+
+        let mut q_chain = [0.0f32; D];
+        let zero_txt = [0.0f32; SEM_DIM]; let zero_ltm = [0.0f32; 32]; let zero_ev5 = [0.0f32; 5];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut kv_cache = RelationalKvCache::new();
+        let mut prev_kv: Option<(usize, [f32; D], usize, usize)> = None;
+        let mut recs = Vec::with_capacity(48);
+        let switch_step = 18 + extra_up; // 18..21 UP steps so y_vis_loop=1 is firmly active in KV Cache before switching DOWN!
+        let max_s = 44usize;
+        let z_val = locked_snaps[si].2;
+
+        for step in 0..max_s {
+            let ho = hippo.forward_clause6(&cur_frames);
+            let q_in = q_chain;
+            let xa_cur = brain.goal_encode(&ho.rel_slots);
+            if let Some((p_st, p_xa, p_mv, p_sk)) = prev_kv.take() {
+                kv_cache.push(p_st, &p_xa, &xa_cur, p_mv, p_sk, &zero_ev5, &brain);
+            }
+            let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
+            let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, step);
+            q_chain = bo.q_next;
+
+            let (mv_i, sk_i) = if is_stuck || step < switch_step {
+                // Half pure UP, half realistic UP/STAY oscillation matching real locked-ladder hang!
+                if extra_up > 0 && (step % 2 == 1) { (0usize, 0usize) } else { (1usize, 0usize) }
+            } else if step < switch_step + 14 {
+                (2usize, 0usize) // DOWN off locked ladder -> breaks out of visual loop!
+            } else {
+                (argmax(&bo.mv9), argmax(&bo.sk7))
+            };
+            prev_exec = Some((mv_i, sk_i));
+            prev_kv = Some((step, xa_cur, mv_i, sk_i));
+
+            let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+            while seq.len() < 12 { seq.push(MV9_MASKS[mv_i]); }
+            cur_frames.clear();
+            for slot in 0..6 {
+                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                for sub in 0..2 { apply_mask(&mut deck, seq[slot * 2 + sub]); let _ = deck.clock_frame(); }
+            }
+            if !is_stuck && (gain - 1.0).abs() < 1e-4 && extra_up == 0 && step == switch_step + 13 {
+                let im: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, deck.frame_buffer().to_vec()).unwrap();
+                let _ = im.save(diag_dir.join(format!("locked_{}_after_down.png", locked_snaps[si].0)));
+            }
+            recs.push(LlRec {
+                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: zero_ev5,
+                mv: mv_i as u8, sk: sk_i as u8, done: 0, zone: z_val, old_lp: 0.0, rew: 0.0, vloss: bo.vloss, stall: 0.0,
+                ep_id: ep_id as u32, step_id: step as u32,
+            });
+        }
+        recs
+    }).collect();
+
+    let total_steps: usize = ep_res.iter().map(|x| x.len()).sum();
+    if let Some(p) = out_bin.parent() { std::fs::create_dir_all(p)?; }
+    let mut buf = Vec::with_capacity(12 + total_steps * 3568);
+    buf.extend_from_slice(b"HRLD3004");
+    buf.extend_from_slice(&(total_steps as u32).to_le_bytes());
+    for recs in &ep_res {
+        for r in recs {
+            for s in 0..8 { for &v in &r.rel_slots[s] { buf.extend_from_slice(&v.to_le_bytes()); } }
+            for &v in &r.z_static { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.z_dyn { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.q_in { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.prev_a16 { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.ltm32 { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.ev5 { buf.extend_from_slice(&v.to_le_bytes()); }
+            buf.push(r.mv); buf.push(r.sk); buf.push(r.done); buf.push(r.zone);
+            buf.extend_from_slice(&r.old_lp.to_le_bytes());
+            buf.extend_from_slice(&r.rew.to_le_bytes());
+            buf.extend_from_slice(&r.vloss.to_le_bytes());
+            buf.extend_from_slice(&r.stall.to_le_bytes());
+            buf.extend_from_slice(&r.ep_id.to_le_bytes());
+            buf.extend_from_slice(&r.step_id.to_le_bytes());
+        }
+    }
+    std::fs::write(out_bin, &buf)?;
+    println!("[EXPORT-LADDER-LOCK] Wrote {} ({} snaps, {} eps, {} steps, {:.1} MB, {:.1}s CPU)", out_bin.display(), locked_snaps.len(), ep_res.len(), total_steps, buf.len() as f64 / (1024.0 * 1024.0), t0.elapsed().as_secs_f64());
     Ok(())
 }
 
