@@ -109,7 +109,9 @@ def main():
     ap.add_argument("--goal-epochs", type=int, default=10)
     ap.add_argument("--goal-lr", type=float, default=1.8e-3)
     ap.add_argument("--goal-warmup-first", action="store_true", help="Run Stage-1 frozen-CL138 GoalOp warmup + 0-BIT PASS before PPO loop")
-    ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:16] -> 1.0 in Stage-1.5 warmup")
+    ap.add_argument("--kv-warmup-first", action="store_true", help="Run Stage-K Relational KV Cache warmup + 0-BIT PASS before PPO loop")
+    ap.add_argument("--cliff-bin", default="", help="Optional pure-pixel 2F cliff counterfactual HRLD3004 bin")
+    ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:17] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
     pw = os.environ.get("HC_201_PASS", "")
@@ -136,6 +138,12 @@ def main():
                 rem.put(args.cs_bin, cs_rel)
             elif args.reuse_cs:
                 print(f"[SYNC] Reusing remote {cs_rel} on {args.host}", flush=True)
+
+        cliff_rel = ""
+        if args.cliff_bin and Path(args.cliff_bin).exists():
+            cliff_rel = f"data/{Path(args.cliff_bin).name}"
+            print(f"[SYNC] Uploading 2F cliff counterfactual lesson {args.cliff_bin} -> {cliff_rel}...", flush=True)
+            rem.put(args.cliff_bin, cliff_rel)
 
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
@@ -169,6 +177,31 @@ def main():
             # CRITICAL: anchor PPO KL to the Stage-1.5 aligned checkpoint (with Slow-Thinking bridge OPEN!) rather than closed-gate CL138!
             ref_pt_rel = w_pt_rel
 
+        if args.kv_warmup_first and goal_buf:
+            print(f"\n==================== STAGE-K RELATIONAL KV CACHE WARMUP (HBRN0008, FROZEN TRUNK) ====================", flush=True)
+            k_pt_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_kv0.pt"
+            k_hbrn_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_kv0.hbrn"
+            k_par_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{args.start_round - 1}_kv0.parity.bin"
+            g_flag = "--goal-traj " + " ".join(goal_buf)
+            cs_w_flag = f"--cs-traj {cs_rel}" if cs_rel else ""
+            cf_flag = f"--cliff-traj {cliff_rel}" if cliff_rel else ""
+            kcmd = (
+                f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
+                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {blind_flag} "
+                f"--temp {args.temp} --epochs 16 --parity-ref {args.parity_ref} "
+                f"--out-pt {k_pt_rel} --out-hbrn {k_hbrn_rel} --seed 42"
+            )
+            rem.run(kcmd, timeout=300)
+            rem.get(k_hbrn_rel, k_hbrn_rel)
+            rem.get(k_par_rel, k_par_rel)
+            rem.get(k_pt_rel, k_pt_rel)
+            subprocess.run([args.vbin, "--verify-hbrn3", k_hbrn_rel, k_par_rel], check=True)
+            evk_dir = f"checkpoints/nes_dd2_hermitcrab/cluster30_eval_kv0"
+            subprocess.run([args.vbin, "--play-pure-cluster30", args.rom, args.qarec, args.hseq2, k_hbrn_rel, evk_dir, "long"], check=True)
+            cur_hbrn = k_hbrn_rel
+            cur_pt_rel = k_pt_rel
+            ref_pt_rel = k_pt_rel
+
         for idx, it in enumerate(range(args.start_round, args.start_round + args.rounds)):
             t0 = time.time()
             # Final 2 rounds drop cs_w to 0.0 so final convergence is 100% pure unsupervised self-play!
@@ -188,12 +221,13 @@ def main():
             next_pt_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.pt"
             next_hbrn_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.hbrn"
             next_par_rel = f"checkpoints/nes_dd2_hermitcrab/hcom1_cluster30_rl_it{it}.parity.bin"
-            cs_flag = f"--cs-traj {cs_rel} --cs-weight {eff_cs_w:.4f}" if (cs_rel and eff_cs_w > 0.0) else ""
+            cs_flag = f"--cs-traj {cs_rel} --cs-weight {eff_cs_w:.4f}" if cs_rel else ""
             ref_a16_flag = "--ref-uses-a16" if args.ref_uses_a16 else ""
             goal_flag = (f"--goal-traj {' '.join(goal_buf)} --goal-epochs {args.goal_epochs} --goal-lr {args.goal_lr} {blind_flag}") if goal_buf else ""
+            cf_flag = f"--cliff-traj {cliff_rel}" if (cliff_rel and eff_cs_w > 0.0) else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {goal_flag} "
+                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {goal_flag} "
                 f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )
