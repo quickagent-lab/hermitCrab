@@ -51,19 +51,31 @@ class RemoteA100:
         self.sftp.get(rpath, local_path)
 
     def run(self, cmd: str, timeout: int = 300) -> str:
-        self.ensure()
-        _, stdout, stderr = self.ssh.exec_command(cmd, timeout=timeout)
-        out_chunks = []
-        for line in iter(stdout.readline, ""):
-            print(line, end="", flush=True)
-            out_chunks.append(line)
-        err = stderr.read().decode("utf-8", errors="replace")
-        rc = stdout.channel.recv_exit_status()
-        if err.strip():
-            print(err, flush=True)
-        if rc != 0:
-            raise RuntimeError(f"Remote command failed (rc={rc}): {cmd}")
-        return "".join(out_chunks)
+        last_err = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                _, stdout, stderr = self.ssh.exec_command(cmd, timeout=timeout)
+                out_chunks = []
+                for line in iter(stdout.readline, ""):
+                    print(line, end="", flush=True)
+                    out_chunks.append(line)
+                err = stderr.read().decode("utf-8", errors="replace")
+                rc = stdout.channel.recv_exit_status()
+                if err.strip():
+                    print(err, flush=True)
+                if rc != 0:
+                    raise RuntimeError(f"Remote command failed (rc={rc}): {cmd}")
+                return "".join(out_chunks)
+            except Exception as e:
+                last_err = e
+                if attempt == 0 and ("10054" in str(e) or "rc=-1" in str(e) or "Socket" in str(e) or "SSH" in str(e)):
+                    print(f"[SSH-RETRY] Transient drop ({e}); reconnecting in 3s...", flush=True)
+                    time.sleep(3)
+                    self._connect()
+                    continue
+                raise
+        raise last_err
 
     def close(self):
         for obj in (self.sftp, self.ssh):
@@ -112,6 +124,8 @@ def main():
     ap.add_argument("--kv-warmup-first", action="store_true", help="Run Stage-K Relational KV Cache warmup + 0-BIT PASS before PPO loop")
     ap.add_argument("--cliff-bin", default="", help="Optional pure-pixel 2F cliff counterfactual HRLD3004 bin")
     ap.add_argument("--ladder-bin", default="", help="Optional pure-visual locked-ladder futility/breakout counterfactual HRLD3004 bin")
+    ap.add_argument("--cf-bin", default="", help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bin")
+    ap.add_argument("--reuse-cf", action="store_true", help="Reuse cf-bin already present on remote 201 without re-uploading")
     ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:17] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
@@ -151,6 +165,15 @@ def main():
             ladder_rel = f"data/{Path(args.ladder_bin).name}"
             print(f"[SYNC] Uploading locked-ladder counterfactual lesson {args.ladder_bin} -> {ladder_rel}...", flush=True)
             rem.put(args.ladder_bin, ladder_rel)
+
+        cf_replay_rel = ""
+        if args.cf_bin:
+            cf_replay_rel = f"data/{Path(args.cf_bin).name}"
+            if not args.reuse_cf and Path(args.cf_bin).exists():
+                print(f"[SYNC] Uploading Same-S0 counterfactual replay pack {args.cf_bin} -> {cf_replay_rel}...", flush=True)
+                rem.put(args.cf_bin, cf_replay_rel)
+            elif args.reuse_cf:
+                print(f"[SYNC] Reusing remote Same-S0 counterfactual pack {cf_replay_rel} on {args.host}", flush=True)
 
         cur_hbrn = args.init_hbrn
         cur_pt_rel = init_pt_rel
@@ -193,13 +216,14 @@ def main():
             cs_w_flag = f"--cs-traj {cs_rel}" if cs_rel else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if cliff_rel else ""
             ld_flag = f"--ladder-traj {ladder_rel}" if ladder_rel else ""
+            cfr_flag = f"--cf-traj {cf_replay_rel}" if cf_replay_rel else ""
             kcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {blind_flag} "
+                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {cfr_flag} {blind_flag} "
                 f"--temp {args.temp} --epochs 16 --parity-ref {args.parity_ref} "
                 f"--out-pt {k_pt_rel} --out-hbrn {k_hbrn_rel} --seed 42"
             )
-            rem.run(kcmd, timeout=300)
+            rem.run(kcmd, timeout=600)
             rem.get(k_hbrn_rel, k_hbrn_rel)
             rem.get(k_par_rel, k_par_rel)
             rem.get(k_pt_rel, k_pt_rel)
@@ -234,13 +258,14 @@ def main():
             goal_flag = (f"--goal-traj {' '.join(goal_buf)} --goal-epochs {args.goal_epochs} --goal-lr {args.goal_lr} {blind_flag}") if goal_buf else ""
             cf_flag = f"--cliff-traj {cliff_rel}" if (cliff_rel and eff_cs_w > 0.0) else ""
             ld_flag = f"--ladder-traj {ladder_rel}" if (ladder_rel and eff_cs_w > 0.0) else ""
+            cfr_flag = f"--cf-traj {cf_replay_rel}" if cf_replay_rel else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {goal_flag} "
+                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {cfr_flag} {goal_flag} "
                 f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )
-            rem.run(rcmd, timeout=300)
+            rem.run(rcmd, timeout=600)
 
             rem.get(next_hbrn_rel, next_hbrn_rel)
             rem.get(next_par_rel, next_par_rel)
