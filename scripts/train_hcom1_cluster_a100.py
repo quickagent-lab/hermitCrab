@@ -559,7 +559,11 @@ def print_emergent_cluster_heatmap(brain: PureHCOM1ClusterBrain, rel_g, zs_g, zd
         wz = W[m].mean(0).tolist()
         fz = F_s[m].mean(0).tolist()
         sta_m = sum(fz[:4]) / 4.0; dyn_m = sum(fz[4:]) / 4.0
-        w_str = " ".join(f"C{c}={v*100:4.1f}%" for c, v in enumerate(wz))
+        if len(wz) <= 6:
+            w_str = " ".join(f"C{c}={v*100:4.1f}%" for c, v in enumerate(wz))
+        else:
+            top = sorted(enumerate(wz), key=lambda x: x[1], reverse=True)[:5]
+            w_str = " ".join(f"C{c:02d}={v*100:4.1f}%" for c, v in top)
         print(f"    {znames[z]} (n={int(m.sum()):4d}): {w_str} | slot_focus(static={sta_m:.2f}x, dyn={dyn_m:.2f}x)", flush=True)
 
 
@@ -596,14 +600,18 @@ def load_compat_sd(model: PureHCOM1ClusterBrain, sd: dict):
     old_dec = None
     if "act_layer.decays" in sd2 and sd2["act_layer.decays"].shape != model.act_layer.decays.shape:
         old_dec = sd2.pop("act_layer.decays")
-    # Smoothly migrate HBRN0009 (144D) -> HBRN0010 (272D: xa, dx_a, xdyn, dx_d, a16) preserving static+action weights!
+    # Smoothly migrate HBRN0009 (144D) -> HBRN0010 (272D) AND K=4 -> K=16 O(1) nested operator clusters verbatim!
     cur = model.state_dict()
     migrated_kv = {}
+    migrated_cl = {}
+    cl_keys = ("cluster_keys", "cluster_bias", "cluster_slot_focus", "cl_w1", "cl_b1", "cl_w2", "cl_mv", "cl_sk")
     for k in list(sd2.keys()):
         if k in cur and sd2[k].shape != cur[k].shape:
             old_w = sd2.pop(k)
             if k in ("ctx_k_proj.weight", "ctx_v_proj.weight") and old_w.shape == (D, 144) and cur[k].shape == (D, 272):
                 migrated_kv[k] = old_w
+            elif k in cl_keys and old_w.shape[1:] == cur[k].shape[1:] and old_w.shape[0] < cur[k].shape[0]:
+                migrated_cl[k] = old_w
     res = model.load_state_dict(sd2, strict=False)
     if old_dec is not None:
         with torch.no_grad():
@@ -616,8 +624,27 @@ def load_compat_sd(model: PureHCOM1ClusterBrain, sd: dict):
                 nn.init.normal_(p, std=0.02)
                 p[:, :128].copy_(old_w[:, :128])
                 p[:, 256:272].copy_(old_w[:, 128:144])
-            # Re-seed multi-scale log-age slopes cleanly for WIN=512!
             model.ctx_age_slope.copy_(torch.tensor([-1.2, -0.5, -0.15, 0.15], dtype=torch.float32, device=model.ctx_age_slope.device))
+    if migrated_cl:
+        with torch.no_grad():
+            pdict = dict(model.named_parameters())
+            for k, old_w in migrated_cl.items():
+                p = pdict[k]
+                k_old = old_w.shape[0]
+                if k == "cluster_keys":
+                    nn.init.orthogonal_(p)
+                elif k == "cluster_bias":
+                    p.fill_(0.05)
+                elif k == "cluster_slot_focus":
+                    p.zero_()
+                elif k == "cl_w1":
+                    nn.init.normal_(p, std=0.08)
+                elif k == "cl_b1":
+                    p.fill_(0.05)
+                else:
+                    nn.init.normal_(p, std=0.01)
+                p[:k_old].copy_(old_w)
+            print(f"[CLUSTER-EXPAND] Smoothly migrated K={k_old} -> K={model.k_clusters} O(1) sparse nested clusters (C0..C{k_old-1} verbatim)!", flush=True)
     return res
 
 
@@ -1066,6 +1093,24 @@ def compute_cf_causal_loss(brain: PureHCOM1ClusterBrain, cf_pack: dict, temp: fl
             ce_mv = F.cross_entropy(o["mv9"][am], mv_s[am], reduction="none")
             ce_sk = F.cross_entropy(o["sk7"][am], sk_s[am], reduction="none")
             l_pol = l_pol + 0.55 * (w_adv * (ce_mv + 0.5 * ce_sk)).mean()
+            # Slow-to-Fast O(1) Nested Compilation: compile solved breakthrough decisions from 512-KV into O(1) K=16 sparse clusters!
+            am_idx = torch.nonzero(am, as_tuple=False).squeeze(-1)
+            if am_idx.numel() > 64:
+                am_idx = am_idx[:64]
+            sel_a = sel[am_idx]
+            Ba = sel_a.size(0)
+            o_fast = brain.step_clause(
+                cf_pack["rel"][sel_a], cf_pack["zs"][sel_a], cf_pack["zd"][sel_a], cf_pack["a16"][sel_a],
+                torch.zeros((Ba, SEM_DIM), device=device), cf_pack["qin"][sel_a],
+                ltm32=torch.zeros((Ba, 32), device=device), kv_raw=None, kv_age=None,
+            )
+            p_slow_m = F.softmax(o["mv9"][am_idx].detach() / temp, dim=-1)
+            p_slow_s = F.softmax(o["sk7"][am_idx].detach() / temp, dim=-1)
+            l_s2f_kl = (p_slow_m * (torch.log(p_slow_m + 1e-8) - F.log_softmax(o_fast["mv9"] / temp, dim=-1))).sum(-1).mean() + (
+                0.5 * (p_slow_s * (torch.log(p_slow_s + 1e-8) - F.log_softmax(o_fast["sk7"] / temp, dim=-1))).sum(-1).mean()
+            )
+            l_s2f_ce = F.cross_entropy(o_fast["mv9"], mv_s[am_idx]) + 0.5 * F.cross_entropy(o_fast["sk7"], sk_s[am_idx])
+            l_pol = l_pol + 0.25 * l_s2f_kl + 0.25 * l_s2f_ce + 0.12 * router_self_org_loss(o_fast["cluster_w"], o_fast["k_norm"], o_fast["cluster_scores"])
         yt_s = cf_pack["yt"][sel]
         if (yt_s > 0.05).any():
             vt = yt_s * 1.15 - 0.15
@@ -1300,6 +1345,7 @@ def main():
     ap.add_argument("--soft-rescale-focus", type=float, default=0.0, help="If >0 and |cluster_slot_focus|_max > val, rescale smoothly to [-val, val] on load")
     ap.add_argument("--ref-uses-a16", action="store_true", help="Pass real prev_a16 to ref_brain (use when ref_pt is CL37+ trained with HRLD3002)")
     ap.add_argument("--align-eye-v2", action="store_true", help="Align brain & GramNestedV onto Eye v2 disentangled s_env[0..3] tokens")
+    ap.add_argument("--k-clusters", type=int, default=16, help="Number of O(1) sparse ReLU^2 nested operator clusters (default=16)")
     ap.add_argument("--parity-ref", default="checkpoints/nes_dd2_hermitcrab/hcom1_dual30_pure.parity.bin")
     ap.add_argument("--out-pt", required=True)
     ap.add_argument("--out-hbrn", required=True)
@@ -1316,7 +1362,7 @@ def main():
     N = data["mv"].size(0)
     ret, adv = compute_returns_adv(data["rew"], data["done"], data["ep"], data["zone"], gamma=args.gamma)
 
-    brain = PureHCOM1ClusterBrain().to(device)
+    brain = PureHCOM1ClusterBrain(k_clusters=args.k_clusters).to(device)
     ck = torch.load(args.init_pt, map_location="cpu", weights_only=False)
     sd = ck["state_dict"] if "state_dict" in ck else ck
     miss, unexp = load_compat_sd(brain, sd)
@@ -1499,7 +1545,9 @@ def main():
 
         for p in brain.parameters():
             p.requires_grad_(False)
-        kv_prefixes = ("ctx_", "head_vloss")
+        # Unfreeze BOTH Slow 512-KV (`ctx_`, `head_vloss`) AND Fast O(1) Nested Operator Clusters (`router_`, `cluster_`, `cl_`)
+        # so kv_warmup simultaneously teaches Slow KV white-glove/backtrack AND compiles them into O(1) K=16 sparse clusters!
+        kv_prefixes = ("ctx_", "head_vloss", "router_", "cluster_", "cl_")
         kv_params = [p for n, p in brain.named_parameters() if n.startswith(kv_prefixes)]
         for p in kv_params:
             p.requires_grad_(True)
@@ -1513,18 +1561,30 @@ def main():
         tr_kv = load_hrld30(kv_paths)
         N_kv = tr_kv["mv"].size(0)
         tok_tr, eps_tr, y_ttg_tr, w_ep_tr, y_vl_tr, is_fut_tr, is_brk_tr, xa_tr, dk_tr_aud, _ = build_causal_kv_tensors(tr_kv, brain, device)
-        print(f"[KV-WARMUP HBRN0010 WIN={KV_MAX_M}] Train N={N_kv} ttg_nz={int((y_ttg_tr > 0.05).sum())} vis_loop={int(y_vl_tr.sum())} futile={int(is_fut_tr.sum())} breakout={int(is_brk_tr.sum())} (read-only audit dk={torch.bincount(dk_tr_aud, minlength=4).tolist()})", flush=True)
+        print(f"[KV-WARMUP HBRN0010 K={brain.k_clusters} WIN={KV_MAX_M}] Train N={N_kv} ttg_nz={int((y_ttg_tr > 0.05).sum())} vis_loop={int(y_vl_tr.sum())} futile={int(is_fut_tr.sum())} breakout={int(is_brk_tr.sum())} (read-only audit dk={torch.bincount(dk_tr_aud, minlength=4).tolist()})", flush=True)
 
         cf_pack_kw = None
         cf_paths_kw = [Path(p) for p in args.cf_traj if Path(p).exists()]
         if cf_paths_kw:
             cf_pack_kw = load_cf_replay_pack(cf_paths_kw, brain, device)
 
-        # Frozen init reference for clean uniform KL anchor (ltm32=0 matching HBRN0010!)
-        ref_b = PureHCOM1ClusterBrain().to(device)
+        cs_pack_kw = None
+        if args.cs_traj and Path(args.cs_traj).exists():
+            csd_k = load_hrld30([Path(args.cs_traj)])
+            cs_tok_k, cs_eps_k, _, _, _, _, _, _, _, _ = build_causal_kv_tensors(csd_k, brain, device)
+            cs_n_k = csd_k["mv"].size(0)
+            cs_pack_kw = (
+                csd_k["rel"].to(device), csd_k["zs"].to(device), csd_k["zd"].to(device),
+                csd_k["qin"].to(device), csd_k["mv"].to(device), csd_k["sk"].to(device),
+                csd_k["a16"].to(device), torch.zeros((cs_n_k, SEM_DIM), device=device),
+                torch.zeros((cs_n_k, 32), device=device), cs_tok_k.to(device), cs_eps_k.to(device),
+            )
+            print(f"[KV-WARMUP] Attached 272D WIN={KV_MAX_M} KV + Slow-to-Fast O(1) compilation on Stage-1 white-glove/recovery chain: N={cs_n_k}", flush=True)
+
+        # Frozen init reference for clean uniform KL anchor (supports K=4 -> K=16 smooth migration!)
+        ref_k_kw = int(sd["cluster_keys"].shape[0]) if "cluster_keys" in sd else brain.k_clusters
+        ref_b = PureHCOM1ClusterBrain(k_clusters=ref_k_kw).to(device)
         load_compat_sd(ref_b, sd)
-        with torch.no_grad():
-            ref_b.ctx_kv_gate.zero_()
         ref_b.eval().requires_grad_(False)
 
         r_tr = tr_kv["rel"].to(device); zs_tr = tr_kv["zs"].to(device); zd_tr = tr_kv["zd"].to(device)
@@ -1534,22 +1594,24 @@ def main():
         yt_tr = y_ttg_tr.to(device); we_tr = w_ep_tr.to(device); yv_tr = y_vl_tr.to(device)
         fut_tr = is_fut_tr.to(device); brk_tr = is_brk_tr.to(device)
         zt_tr = torch.zeros((N_kv, SEM_DIM), device=device)
+        tok_tr_g = tok_tr.to(device); eps_tr_g = eps_tr.to(device)
 
         with torch.no_grad():
             rpm_l, rps_l = [], []
-            for st in range(0, N_kv, 256):
-                sl = slice(st, st + 256)
-                ro = ref_b.step_clause(r_tr[sl], zs_tr[sl], zd_tr[sl], a_tr[sl], zt_tr[sl], q_tr[sl], ltm32=l_tr[sl])
+            for st in range(0, N_kv, 128):
+                sl = slice(st, min(st + 128, N_kv))
+                bi_r = torch.arange(sl.start, sl.stop, device=device)
+                kr_r, ka_r = gather_kv_batch(tok_tr_g, eps_tr_g, bi_r)
+                ro = ref_b.step_clause(r_tr[sl], zs_tr[sl], zd_tr[sl], a_tr[sl], zt_tr[sl], q_tr[sl], ltm32=l_tr[sl], kv_raw=kr_r, kv_age=ka_r)
                 rpm_l.append(F.softmax(ro["mv9"] / args.temp, -1)); rps_l.append(F.softmax(ro["sk7"] / args.temp, -1))
             ref_pm_kv, ref_ps_kv = torch.cat(rpm_l), torch.cat(rps_l)
 
-        tok_tr_g = tok_tr.to(device); eps_tr_g = eps_tr.to(device)
-        opt_kv = torch.optim.AdamW(kv_params, lr=2.5e-3, weight_decay=2e-4)
+        opt_kv = torch.optim.AdamW(kv_params, lr=1.5e-3, weight_decay=2e-4)
 
         for ep in range(1, args.epochs + 1):
             brain.train()
             perm = torch.randperm(N_kv, device=device)
-            vl_s = lp_s = kl_s = av_s = cf_s = 0.0; nb = 0
+            vl_s = lp_s = kl_s = av_s = cf_s = s2f_s = 0.0; nb = 0
             for st in range(0, N_kv, 128):
                 bi = perm[st : st + 128]
                 if len(bi) < 32: continue
@@ -1558,14 +1620,11 @@ def main():
                     r_tr[bi], zs_tr[bi], zd_tr[bi], a_tr[bi], zt_tr[bi], q_tr[bi],
                     ltm32=l_tr[bi], kv_raw=kvr, kv_age=kva,
                 )
-                # 1) 100% Pure Terminal Time-to-GameOver regression (mapped into [-0.15, +1.0], ZERO hp/lv/score labels!)
                 v_tgt = yt_tr[bi] * 1.15 - 0.15
                 w_r = we_tr[bi] * (1.0 + 5.0 * yt_tr[bi])
                 l_vloss = (w_r * (o["vloss"] - v_tgt).square()).mean()
-                # 2) 100% Pure Eye-v3 visual-sentence self-revisit detection (ZERO 16x12, ZERO rew!)
                 loop_logit = brain.ctx_loop_head(o["ctx_raw"]).squeeze(-1)
                 l_loop = F.binary_cross_entropy_with_logits(loop_logit, yv_tr[bi])
-                # 3) Clean uniform KL anchor (zeroed on futile/breakout!) + fast-GameOver avoidance + Intrinsic Self-Penalty!
                 lm = F.log_softmax(o["mv9"] / args.temp, -1); ls = F.log_softmax(o["sk7"] / args.temp, -1)
                 kl_m = ((fut_tr[bi] < 0.5) & (brk_tr[bi] < 0.5)).float()
                 kl_vec = (ref_pm_kv[bi] * (torch.log(ref_pm_kv[bi] + 1e-8) - lm)).sum(-1) + (
@@ -1579,7 +1638,23 @@ def main():
                 bk_m = brk_tr[bi] > 0.5
                 l_breakout = F.cross_entropy(o["mv9"][bk_m], mv_tr[bi][bk_m]) if bk_m.sum() >= 4 else torch.tensor(0.0, device=device)
                 l_alive_kv = F.relu(0.15 - o["kv_w"].sum(dim=1)).square().mean()
-                loss = 2.5 * l_vloss + 0.8 * l_loop + 1.2 * l_avoid + 1.0 * l_self_pen + 0.45 * l_breakout + 0.8 * kl_u + 0.3 * l_alive_kv
+                l_org = router_self_org_loss(o["cluster_w"], o["k_norm"], o["cluster_scores"])
+                loss = 2.5 * l_vloss + 0.8 * l_loop + 1.2 * l_avoid + 1.0 * l_self_pen + 0.45 * l_breakout + 0.9 * kl_u + 0.3 * l_alive_kv + 0.25 * l_org
+                if cs_pack_kw is not None:
+                    cr, czs, czd, cq, cmv, csk, ca16, ctxt, cltm, ctok, ceps = cs_pack_kw
+                    ci = torch.randint(0, cmv.size(0), (min(96, cmv.size(0)),), device=device)
+                    ckr, cka = gather_kv_batch(ctok, ceps, ci)
+                    co_slow = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], ltm32=cltm[ci], kv_raw=ckr, kv_age=cka)
+                    l_cs_slow = F.cross_entropy(co_slow["mv9"], cmv[ci]) + F.cross_entropy(co_slow["sk7"], csk[ci])
+                    # Slow-to-Fast O(1) Compilation on white-glove + dead-end recovery trajectories!
+                    co_fast = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], ltm32=cltm[ci], kv_raw=None, kv_age=None)
+                    psm = F.softmax(co_slow["mv9"].detach() / args.temp, dim=-1)
+                    pss = F.softmax(co_slow["sk7"].detach() / args.temp, dim=-1)
+                    l_s2f = (psm * (torch.log(psm + 1e-8) - F.log_softmax(co_fast["mv9"] / args.temp, dim=-1))).sum(-1).mean() + (
+                        0.5 * (pss * (torch.log(pss + 1e-8) - F.log_softmax(co_fast["sk7"] / args.temp, dim=-1))).sum(-1).mean()
+                    ) + 0.5 * (F.cross_entropy(co_fast["mv9"], cmv[ci]) + F.cross_entropy(co_fast["sk7"], csk[ci]))
+                    loss = loss + 0.35 * l_cs_slow + 0.25 * l_s2f
+                    s2f_s += float(l_s2f.detach())
                 if cf_pack_kw is not None:
                     l_cf_c, l_cf_p = compute_cf_causal_loss(brain, cf_pack_kw, args.temp, device, policy_weight=0.35)
                     loss = loss + 0.9 * l_cf_c + l_cf_p
@@ -1590,7 +1665,8 @@ def main():
                 vl_s += float(l_vloss.detach()); lp_s += float(l_loop.detach()); kl_s += float(kl_u.detach()); av_s += float(l_avoid.detach()); nb += 1
             if ep == 1 or ep % 4 == 0 or ep == args.epochs:
                 gkv = float((brain.ctx_kv_gate / (1.0 + brain.ctx_kv_gate.abs())).detach())
-                print(f"  [KV-WARMUP Ep {ep:2d}/{args.epochs}] ttg_loss={vl_s/max(1,nb):.4f} vis_loop={lp_s/max(1,nb):.4f} cf_causal={cf_s/max(1,nb):.3f} avoid={av_s/max(1,nb):.3f} unif_kl={kl_s/max(1,nb):.4f} kv_g={gkv:+.3f}", flush=True)
+                print(f"  [KV-WARMUP Ep {ep:2d}/{args.epochs}] ttg_loss={vl_s/max(1,nb):.4f} vis_loop={lp_s/max(1,nb):.4f} cf_causal={cf_s/max(1,nb):.3f} s2f_O1={s2f_s/max(1,nb):.3f} avoid={av_s/max(1,nb):.3f} unif_kl={kl_s/max(1,nb):.4f} kv_g={gkv:+.3f}", flush=True)
+        print_emergent_cluster_heatmap(brain, r_tr, zs_tr, zd_tr, a_tr, q_tr, tr_kv["zone"], device)
 
         # Read-only strict blind audit on untouched it147-148!
         if args.goal_blind_traj:
@@ -1631,10 +1707,12 @@ def main():
                 print(f"  [KV-BLIND AUDIT it147-148 HBRN0010 N={Nb}] AUROC: LifeDrop={auc_lv:.3f} MultiHit+={auc_mh:.3f} AnyHarm={auc_any:.3f} VisLoop={auc_vl:.3f}(waste={auc_wst:.3f}) | vloss: Safe={ms[0]:+.3f} 1Hit={ms[1]:+.3f} Multi={ms[2]:+.3f} LifeDrop={ms[3]:+.3f} | h_sum={[round(x,2) for x in wa_m]} h_age={[round(x,1) for x in age_m]}", flush=True)
 
     else:
-        # Phase 2: HBRN0010 Clean Local Causal Closed Loop + Within-S0 Causal Precondition Contrast!
-        ref_brain = PureHCOM1ClusterBrain().to(device)
+        # Phase 2: HBRN0010 Clean Local Causal Closed Loop + Within-S0 Causal Precondition Contrast + Slow-to-Fast O(1) Compilation!
         rck = torch.load(args.ref_pt, map_location="cpu", weights_only=False)
-        load_compat_sd(ref_brain, rck["state_dict"] if "state_dict" in rck else rck)
+        rsd = rck["state_dict"] if "state_dict" in rck else rck
+        ref_k_ppo = int(rsd["cluster_keys"].shape[0]) if "cluster_keys" in rsd else brain.k_clusters
+        ref_brain = PureHCOM1ClusterBrain(k_clusters=ref_k_ppo).to(device)
+        load_compat_sd(ref_brain, rsd)
         ref_brain.eval().requires_grad_(False)
         z_ltm_all = torch.zeros((N, 32), device=device)  # HBRN0010: ZERO hand-coded ltm32!
 
@@ -1706,13 +1784,15 @@ def main():
         cs_pack = None
         if args.cs_traj and args.cs_weight > 0.0 and Path(args.cs_traj).exists():
             csd = load_hrld30([Path(args.cs_traj)])
+            cs_tok, cs_eps, _, _, _, _, _, _, _, _ = build_causal_kv_tensors(csd, brain, device)
             cs_n = csd["mv"].size(0)
             cs_pack = (
                 csd["rel"].to(device), csd["zs"].to(device), csd["zd"].to(device),
                 csd["qin"].to(device), csd["mv"].to(device), csd["sk"].to(device),
                 csd["a16"].to(device), torch.zeros((cs_n, SEM_DIM), device=device),
+                torch.zeros((cs_n, 32), device=device), cs_tok.to(device), cs_eps.to(device),
             )
-            print(f"[PPO-HBRN0009] Loaded pure-pixel Stage-1 chain anchor: N={cs_n} weight={args.cs_weight:.3f}", flush=True)
+            print(f"[PPO-HBRN0010] Loaded Stage-1 white-glove/recovery chain WITH 272D WIN={KV_MAX_M} KV + Slow-to-Fast O(1): N={cs_n} weight={args.cs_weight:.3f}", flush=True)
 
         cliff_pack = None
         if args.cliff_traj and Path(args.cliff_traj).exists():
@@ -1819,12 +1899,20 @@ def main():
                 vl_s += float(l_vloss.detach())
 
                 if cs_pack is not None:
-                    cr, czs, czd, cq, cmv, csk, ca16, ctxt = cs_pack
+                    cr, czs, czd, cq, cmv, csk, ca16, ctxt, cltm, ctok, ceps = cs_pack
                     ci = torch.randint(0, cmv.size(0), (min(96, cmv.size(0)),), device=device)
                     cs_hab_mask = (F.relu(ca16[ci] - 1.0).max(dim=-1).values > 0.5).float().unsqueeze(-1)
-                    co = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], hab_grad_mask=cs_hab_mask)
+                    ckr, cka = gather_kv_batch(ctok, ceps, ci)
+                    co = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], hab_grad_mask=cs_hab_mask, ltm32=cltm[ci], kv_raw=ckr, kv_age=cka)
                     l_cs = (F.cross_entropy(co["mv9"], cmv[ci]) + F.cross_entropy(co["sk7"], csk[ci]))
-                    loss = loss + args.cs_weight * l_cs
+                    # Slow-to-Fast O(1) Compilation on white-glove + dead-end recovery!
+                    co_f = brain.step_clause(cr[ci], czs[ci], czd[ci], ca16[ci], ctxt[ci], cq[ci], hab_grad_mask=cs_hab_mask, ltm32=cltm[ci], kv_raw=None, kv_age=None)
+                    psm = F.softmax(co["mv9"].detach() / args.temp, dim=-1)
+                    pss = F.softmax(co["sk7"].detach() / args.temp, dim=-1)
+                    l_cs_s2f = (psm * (torch.log(psm + 1e-8) - F.log_softmax(co_f["mv9"] / args.temp, dim=-1))).sum(-1).mean() + (
+                        0.5 * (pss * (torch.log(pss + 1e-8) - F.log_softmax(co_f["sk7"] / args.temp, dim=-1))).sum(-1).mean()
+                    ) + 0.5 * (F.cross_entropy(co_f["mv9"], cmv[ci]) + F.cross_entropy(co_f["sk7"], csk[ci]))
+                    loss = loss + args.cs_weight * (l_cs + 0.65 * l_cs_s2f)
                     cs_s += float(l_cs.detach())
 
                 if cliff_pack is not None:

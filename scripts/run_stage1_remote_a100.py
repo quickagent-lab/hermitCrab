@@ -126,6 +126,7 @@ def main():
     ap.add_argument("--ladder-bin", default="", help="Optional pure-visual locked-ladder futility/breakout counterfactual HRLD3004 bin")
     ap.add_argument("--cf-bin", nargs="*", default=[], help="Optional Same-S0 Save-State Counterfactual Replay HRLD3004 bins")
     ap.add_argument("--reuse-cf", action="store_true", help="Reuse cf-bin files already present on remote 201 without re-uploading")
+    ap.add_argument("--k-clusters", type=int, default=16, help="Number of O(1) sparse ReLU^2 nested operator clusters")
     ap.add_argument("--unattenuate-goal-slots", action="store_true", help="Release act_layer.decays[14:17] -> 1.0 in Stage-1.5 warmup")
     args = ap.parse_args()
 
@@ -220,11 +221,11 @@ def main():
             cfr_flag = ("--cf-traj " + " ".join(cf_replay_rels)) if cf_replay_rels else ""
             kcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode kv_warmup --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {cfr_flag} {blind_flag} "
-                f"--temp {args.temp} --epochs 16 --parity-ref {args.parity_ref} "
+                f"--mode kv_warmup --k-clusters {args.k_clusters} --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} --traj {goal_buf[-1]} {cs_w_flag} {g_flag} {cf_flag} {ld_flag} {cfr_flag} {blind_flag} "
+                f"--temp {args.temp} --epochs 12 --parity-ref {args.parity_ref} "
                 f"--out-pt {k_pt_rel} --out-hbrn {k_hbrn_rel} --seed 42"
             )
-            rem.run(kcmd, timeout=600)
+            rem.run(kcmd, timeout=900)
             rem.get(k_hbrn_rel, k_hbrn_rel)
             rem.get(k_par_rel, k_par_rel)
             rem.get(k_pt_rel, k_pt_rel)
@@ -262,7 +263,7 @@ def main():
             cfr_flag = ("--cf-traj " + " ".join(cf_replay_rels)) if cf_replay_rels else ""
             rcmd = (
                 f"cd {args.remote_dir} && CUDA_VISIBLE_DEVICES={args.gpu} python3 -u scripts/train_hcom1_cluster_a100.py "
-                f"--mode ppo --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {cfr_flag} {goal_flag} "
+                f"--mode ppo --k-clusters {args.k_clusters} --init-pt {cur_pt_rel} --ref-pt {ref_pt_rel} {ref_a16_flag} --traj {tp_rel} {cs_flag} {cf_flag} {ld_flag} {cfr_flag} {goal_flag} "
                 f"--temp {args.temp} --epochs 4 --lr {args.lr} --kl-coef {args.kl_coef} --ent-coef {args.ent_coef} "
                 f"--parity-ref {args.parity_ref} --out-pt {next_pt_rel} --out-hbrn {next_hbrn_rel} --seed {42 + it}"
             )
