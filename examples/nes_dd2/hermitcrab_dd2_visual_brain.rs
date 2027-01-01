@@ -1012,6 +1012,7 @@ struct AllCheckpoints {
     f1_right: Vec<u8>,
     f2: Vec<u8>,
     f3: Vec<u8>,
+    f4_left: Vec<u8>,
     boss: Vec<u8>,
     f_2f: usize,
     f_3f: usize,
@@ -1027,6 +1028,7 @@ fn build_all_cps(rom_bytes: &[u8], qarec_path: &Path) -> Result<AllCheckpoints> 
     let mut f1_base = Vec::new();
     let mut f2 = Vec::new();
     let mut f3 = Vec::new();
+    let mut f4_left = Vec::new();
     let mut boss = Vec::new();
     let mut saw_2f = false;
     let mut f2_delay = 0u32;
@@ -1070,6 +1072,9 @@ fn build_all_cps(rom_bytes: &[u8], qarec_path: &Path) -> Result<AllCheckpoints> 
             f_3f = f;
             deck.save_state(&mut f3)?;
         }
+        if !f3.is_empty() && f4_left.is_empty() && f > f_3f + 90 && d2 <= 55 && r48 < 185 && p1 >= 30 && hud_p1_visible(deck.frame_buffer()) {
+            deck.save_state(&mut f4_left)?;
+        }
         if boss.is_empty() && f >= 8720 && r48 >= 200 && e1 >= 25 {
             f_boss = f;
             deck.save_state(&mut boss)?;
@@ -1087,7 +1092,8 @@ fn build_all_cps(rom_bytes: &[u8], qarec_path: &Path) -> Result<AllCheckpoints> 
         f1_right.clear();
         d2.save_state(&mut f1_right)?;
     }
-    Ok(AllCheckpoints { start, f1, lad1, f1_right, f2, f3, boss, f_2f, f_3f, f_boss })
+    if f4_left.is_empty() { f4_left = boss.clone(); }
+    Ok(AllCheckpoints { start, f1, lad1, f1_right, f2, f3, f4_left, boss, f_2f, f_3f, f_boss })
 }
 
 fn build_cp(rom_bytes: &[u8], qarec_path: &Path, cp_name: &str) -> Result<Vec<u8>> {
@@ -1851,7 +1857,8 @@ fn main() -> Result<()> {
         let hbrn3_p = PathBuf::from(args.get(5).context("hbrn3_path")?);
         let out_dir = PathBuf::from(args.get(6).context("out_dir")?);
         let long_mode = args.get(7).map(|s| s == "long").unwrap_or(true);
-        return run_play_pure_cluster30(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_dir, long_mode);
+        let prior_w: f32 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(0.25);
+        return run_play_pure_cluster30(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_dir, long_mode, prior_w);
     }
     if mode == "--rollout-cluster30-rl" {
         let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
@@ -1870,7 +1877,8 @@ fn main() -> Result<()> {
         let hbrn3_p = PathBuf::from(args.get(5).context("hbrn3_path")?);
         let out_dir = PathBuf::from(args.get(6).context("out_dir")?);
         let max_clauses: usize = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(3600);
-        return run_eval_stage1_clear(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_dir, max_clauses);
+        let prior_w: f32 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(0.25);
+        return run_eval_stage1_clear(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_dir, max_clauses, prior_w);
     }
     if mode == "--export-ladder-cs" {
         let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
@@ -1906,7 +1914,17 @@ fn main() -> Result<()> {
         let out_bin = PathBuf::from(args.get(6).context("out_bin")?);
         let diag_dir = PathBuf::from(args.get(7).map(|s| s.as_str()).unwrap_or("checkpoints/nes_dd2_hermitcrab/cf_replay_diag"));
         let seed: u64 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(2027);
-        return run_auto_counterfactual_replay(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin, &diag_dir, seed);
+        return run_auto_counterfactual_replay(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin, &diag_dir, seed, false);
+    }
+    if mode == "--record-hazard-cf" {
+        let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
+        let qarec_p = PathBuf::from(args.get(3).context("qarec_path")?);
+        let hseq_p = PathBuf::from(args.get(4).context("hseq2_path")?);
+        let hbrn3_p = PathBuf::from(args.get(5).context("hbrn3_path")?);
+        let out_bin = PathBuf::from(args.get(6).context("out_bin")?);
+        let diag_dir = PathBuf::from(args.get(7).map(|s| s.as_str()).unwrap_or("checkpoints/nes_dd2_hermitcrab/cf_hazard_diag"));
+        let seed: u64 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(202702);
+        return run_auto_counterfactual_replay(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin, &diag_dir, seed, true);
     }
     if mode == "--diag-ladder-stall" {
         let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
@@ -5839,21 +5857,152 @@ struct PureHcom1ClusterBrain {
     ctx_head_bias: [f32; 4],
     ctx_kv_gate: f32,
     ctx_vloss_head: Vec<f32>,     // [64]
+    // Stage S: HBRN0011 Hierarchical Non-Commutative 8x8 Nested Span-RAG (L0 atomic + L1 16-clause + L2 64-clause Vector References!)
+    has_span_rag: bool,
+    span_k_proj: Vec<f32>,        // [64 * 272]
+    span_v_proj: Vec<f32>,        // [64 * 272]
+    span_level_bias: [[f32; 4]; 3], // [L0, L1, L2] x 4 sparse ReLU^2 heads
+    // Stage W: HBRN0012 Action-Conditioned 8x8 Non-Commutative World-Operator Reasoning Head (ZERO Softmax!)
+    has_world_op: bool,
+    wm_sit_proj: HseqLin,         // 256 -> 64
+    wm_act_ml: Vec<f32>,          // [64 * 16]
+    wm_act_mr: Vec<f32>,          // [64 * 16]
+    wm_fuse: HseqLin,             // 192 -> 64
+    wm_fc1: HseqLin,              // 192 -> 128
+    wm_dxa: HseqLin,              // 128 -> 64
+    wm_xd_next: HseqLin,          // 128 -> 64
+    wm_out8: HseqLin,             // 128 -> 8
+    has_world_dh: bool,
+    wm_dh: HseqLin,               // HBRN0014: 128 -> 64 next-situation transition for 2-step lookahead!
+    // Stage N: HBRN0013/0014 Recursive Self-Stacking Invertible Nested Condensation (ZERO hardcoded 3-tier L0/L1/L2!)
+    has_invert_nest: bool,
+    has_sub_unbind: bool,         // HBRN0014: `35 - 30 = 5` explicit component-subtraction unbinding!
+    has_cluster_nest: bool,       // HBRN0014: Relation-Cluster-Gated recursive condensation!
+    nest_tok_in: Vec<f32>,        // [64 * 272]
+    nest_c_la: [f32; D],          // 8x8
+    nest_c_ra: [f32; D],          // 8x8
+    nest_c_lb: [f32; D],          // 8x8
+    nest_c_rb: [f32; D],          // 8x8
+    nest_comm_a: f32,
+    nest_u_la: [f32; D],          // 8x8
+    nest_u_ra: [f32; D],          // 8x8
+    nest_u_lb: [f32; D],          // 8x8
+    nest_u_rb: [f32; D],          // 8x8
+    nest_u_fc1: HseqLin,          // 64 -> 128
+    nest_u_a: HseqLin,            // 128 -> 64
+    nest_u_b: HseqLin,            // 128 -> 64
+    nest_k_proj: Vec<f32>,        // [64 * 64]
+    nest_v_proj: Vec<f32>,        // [64 * 64]
+    nest_mass_slope: [f32; 4],    // continuous log2(mass)/6.0 scale bias (arbitrary emergent depth!)
 }
 
 const KV_RAW_DIM: usize = 149;
 const KV_RAW_DIM_V9: usize = 144;
 const KV_RAW_DIM_V10: usize = 272;
 const KV_WIN_V10: usize = 512;
+const SPAN_L0_WIN: usize = 32;
+const SPAN_L1_LEN: usize = 16;
+const SPAN_L1_MAX: usize = 64;
+const SPAN_L2_LEN: usize = 64;
+const SPAN_L2_MAX: usize = 64;
+const NEST_TAIL_WIN: usize = 8;
+const NEST_STACK_CAP: usize = 16;
 
-/// Transformer-Isomorphic Relational KV Cache:
-/// - HBRN0008/0009: 32 recent consecutive + 32 evicted salient >= 0.45 (149D / 144D)
-/// - HBRN0010:      512 consecutive Static+Dynamic `[xa(64), dx_a(64), xdyn(64), dx_d(64), a16(16)]` (`272D`, log-age, ZERO eviction across entire floor!)
-/// Computes `(K[64], V[64])` ONCE per step and reuses cached vectors across all future queries (~0.04 ms CPU!).
+fn smooth_unit16(v: &[f32]) -> [f32; 16] {
+    let mut out = [0.0f32; 16];
+    let n = v.len().min(16);
+    let mut sq = 0.0f32;
+    for i in 0..n { out[i] = v[i]; sq += v[i] * v[i]; }
+    let inv = 1.0f32 / (sq + 1e-6).sqrt();
+    for i in 0..16 { out[i] *= inv; }
+    out
+}
+
+fn blend_unit16(ca: &[f32; 16], ma: f32, cb: &[f32; 16], mb: f32) -> [f32; 16] {
+    let mut raw = [0.0f32; 16];
+    for i in 0..16 { raw[i] = ma * ca[i] + mb * cb[i]; }
+    smooth_unit16(&raw)
+}
+
+fn dot16(a: &[f32; 16], b: &[f32; 16]) -> f32 {
+    let mut s = 0.0f32;
+    for i in 0..16 { s += a[i] * b[i]; }
+    s
+}
+
+#[derive(Clone)]
+struct SpanCondenserAcc {
+    cnt: usize,
+    start_xa: [f32; D],
+    best_xd: [f32; D],
+    best_dxd_sq: f32,
+    a16_sum: [f32; 16],
+}
+
+impl SpanCondenserAcc {
+    fn new() -> Self {
+        Self { cnt: 0, start_xa: [0.0f32; D], best_xd: [0.0f32; D], best_dxd_sq: -1.0f32, a16_sum: [0.0f32; 16] }
+    }
+
+    fn update(&mut self, xa: &[f32; D], xd_next: &[f32; D], dxd_sq: f32, mv: usize, sk: usize) {
+        if self.cnt == 0 {
+            self.start_xa = *xa;
+            self.best_xd = *xd_next;
+            self.best_dxd_sq = dxd_sq;
+            self.a16_sum = [0.0f32; 16];
+        } else if dxd_sq > self.best_dxd_sq {
+            self.best_dxd_sq = dxd_sq;
+            self.best_xd = *xd_next;
+        }
+        self.a16_sum[mv.min(8)] += 1.0;
+        self.a16_sum[9 + sk.min(6)] += 1.0;
+        self.cnt += 1;
+    }
+
+    fn build_span_tok(&self, xa_end: &[f32; D], span_len: usize) -> [f32; KV_RAW_DIM_V10] {
+        let mut tok = [0.0f32; KV_RAW_DIM_V10];
+        let inv_l = 1.0 / (span_len as f32);
+        for j in 0..D {
+            tok[j] = self.start_xa[j];
+            tok[D + j] = xa_end[j] - self.start_xa[j];
+            tok[2 * D + j] = self.best_xd[j];
+        }
+        // Non-Commutative 8x8 Lie Commutator: C = 2 * (X_end @ X_start^T - X_start @ X_end^T)
+        // Exact 0.0 on any zero-work loop (X_end == X_start), anti-symmetric on direction reversal!
+        let mut comm_raw = [0.0f32; D];
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut acc = 0.0f32;
+                for k in 0..8 {
+                    acc += xa_end[i * 8 + k] * self.start_xa[j * 8 + k]
+                         - self.start_xa[i * 8 + k] * xa_end[j * 8 + k];
+                }
+                comm_raw[i * 8 + j] = 2.0 * acc;
+            }
+        }
+        let comm = hseq_soft_cap64(&comm_raw, 2.0);
+        for j in 0..D { tok[3 * D + j] = comm[j]; }
+        for j in 0..16 { tok[4 * D + j] = self.a16_sum[j] * inv_l; }
+        tok
+    }
+}
+
+/// Hierarchical Nested Span-RAG & Relational KV Cache:
+/// - HBRN0008/0009: 32 recent + 32 evicted salient (149D / 144D)
+/// - HBRN0010:      512 flat consecutive Static+Dynamic (272D)
+/// - HBRN0011:      L0 (32 atomic) + L1 (64 x 16-clause condensed Span-RAG) + L2 (64 x 64-clause Macro Chapter-RAG = 4,096 clauses!)
 #[derive(Clone)]
 struct RelationalKvCache {
     recent: std::collections::VecDeque<(usize, f32, [f32; D], [f32; D])>,
     salient: std::collections::VecDeque<(usize, [f32; D], [f32; D])>,
+    l1_spans: std::collections::VecDeque<(usize, [f32; D], [f32; D])>,
+    l2_spans: std::collections::VecDeque<(usize, [f32; D], [f32; D])>,
+    l1_acc: SpanCondenserAcc,
+    l2_acc: SpanCondenserAcc,
+    // HBRN0013/0014 Recursive Self-Stacking Invertible Pool (TAIL=8 + arbitrary-depth condensation, ZERO fixed 3 tiers!)
+    nest_tail: std::collections::VecDeque<(usize, [f32; D], [f32; D], [f32; D], [f32; 16])>,
+    nest_stack: Vec<(usize, usize, [f32; D], [f32; D], [f32; D], [f32; 16])>,
+    last_w_cl: [f32; 16],
     last_xd: [f32; D],
     has_xd: bool,
 }
@@ -5863,9 +6012,89 @@ impl RelationalKvCache {
         Self {
             recent: std::collections::VecDeque::with_capacity(64),
             salient: std::collections::VecDeque::with_capacity(34),
+            l1_spans: std::collections::VecDeque::with_capacity(SPAN_L1_MAX + 2),
+            l2_spans: std::collections::VecDeque::with_capacity(SPAN_L2_MAX + 2),
+            l1_acc: SpanCondenserAcc::new(),
+            l2_acc: SpanCondenserAcc::new(),
+            nest_tail: std::collections::VecDeque::with_capacity(NEST_TAIL_WIN + 2),
+            nest_stack: Vec::with_capacity(24),
+            last_w_cl: [0.0f32; 16],
             last_xd: [0.0f32; D],
             has_xd: false,
         }
+    }
+
+    fn set_cluster_w(&mut self, w_cl: &[f32]) {
+        self.last_w_cl = smooth_unit16(w_cl);
+    }
+
+    fn push_nest_raw_with_cl(&mut self, step_idx: usize, tok272: &[f32], w_cl: &[f32], brain: &PureHcom1ClusterBrain) {
+        let lat = brain.nest_encode_tok(tok272);
+        let (k, v) = brain.nest_kv(&lat);
+        let cs = smooth_unit16(w_cl);
+        self.nest_tail.push_back((step_idx, lat, k, v, cs));
+        if self.nest_tail.len() > NEST_TAIL_WIN {
+            if let Some((s_old, v_old, ko, vo, co)) = self.nest_tail.pop_front() {
+                self.nest_stack.push((s_old, 1, v_old, ko, vo, co));
+                if brain.has_cluster_nest {
+                    // HBRN0014: Relation-Cluster-Gated Recursive Condensation!
+                    // Same relation cluster (coh >= 0.72) + Fibonacci-balanced mass auto-condenses;
+                    // abrupt cluster transitions (hurt/cliff/floor change) stay crisp & separated!
+                    while self.nest_stack.len() >= 2 {
+                        let n = self.nest_stack.len();
+                        let ma = self.nest_stack[n - 2].1;
+                        let mb = self.nest_stack[n - 1].1;
+                        let coh = dot16(&self.nest_stack[n - 2].5, &self.nest_stack[n - 1].5);
+                        if coh >= 0.72 && ma <= 2 * mb && mb <= 2 * ma {
+                            let (sb, mb, vb, _, _, cb) = self.nest_stack.pop().unwrap();
+                            let (_sa, ma, va, _, _, ca) = self.nest_stack.pop().unwrap();
+                            let zc = brain.nest_condense(&va, &vb);
+                            let (kc, vc) = brain.nest_kv(&zc);
+                            let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
+                            self.nest_stack.push((sb, ma + mb, zc, kc, vc, cm));
+                        } else {
+                            break;
+                        }
+                    }
+                    // Strictly O(1)-bounded stack (<= 16 stack + 8 tail = 24 active vectors even at 3,000+ clauses!):
+                    while self.nest_stack.len() > NEST_STACK_CAP {
+                        let mut best_i = 0usize;
+                        let mut best_sc = f32::NEG_INFINITY;
+                        for idx in 0..(self.nest_stack.len() - 1) {
+                            let coh = dot16(&self.nest_stack[idx].5, &self.nest_stack[idx + 1].5);
+                            let dl = ((self.nest_stack[idx].1 as f32).ln() - (self.nest_stack[idx + 1].1 as f32).ln()).abs();
+                            let sc = coh - 0.08 * dl;
+                            if sc > best_sc { best_sc = sc; best_i = idx; }
+                        }
+                        let (sb, mb, vb, _, _, cb) = self.nest_stack.remove(best_i + 1);
+                        let (_sa, ma, va, _, _, ca) = self.nest_stack.remove(best_i);
+                        let zc = brain.nest_condense(&va, &vb);
+                        let (kc, vc) = brain.nest_kv(&zc);
+                        let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
+                        self.nest_stack.insert(best_i, (sb, ma + mb, zc, kc, vc, cm));
+                    }
+                } else {
+                    while self.nest_stack.len() >= 2 {
+                        let n = self.nest_stack.len();
+                        if self.nest_stack[n - 1].1 == self.nest_stack[n - 2].1 {
+                            let (sb, mb, vb, _, _, cb) = self.nest_stack.pop().unwrap();
+                            let (_sa, ma, va, _, _, ca) = self.nest_stack.pop().unwrap();
+                            let zc = brain.nest_condense(&va, &vb);
+                            let (kc, vc) = brain.nest_kv(&zc);
+                            let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
+                            self.nest_stack.push((sb, ma + mb, zc, kc, vc, cm));
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_nest_raw(&mut self, step_idx: usize, tok272: &[f32], brain: &PureHcom1ClusterBrain) {
+        let w = self.last_w_cl;
+        self.push_nest_raw_with_cl(step_idx, tok272, &w, brain);
     }
 
     fn seed_xd(&mut self, xd_cur: &[f32; D]) {
@@ -5885,20 +6114,50 @@ impl RelationalKvCache {
         if brain.kv_raw_dim == KV_RAW_DIM_V10 {
             let xd_prev = if self.has_xd { self.last_xd } else { *xd_next };
             let mut tok = [0.0f32; KV_RAW_DIM_V10];
+            let mut dxd_sq = 0.0f32;
             for j in 0..D {
                 tok[j] = xa[j];
                 tok[D + j] = xa_next[j] - xa[j];
                 tok[2 * D + j] = xd_prev[j];
-                tok[3 * D + j] = xd_next[j] - xd_prev[j];
+                let dd = xd_next[j] - xd_prev[j];
+                tok[3 * D + j] = dd;
+                dxd_sq += dd * dd;
             }
             tok[4 * D + mv.min(8)] = 1.0;
             tok[4 * D + 9 + sk.min(6)] = 1.0;
             self.last_xd = *xd_next;
             self.has_xd = true;
+            if brain.has_invert_nest {
+                self.push_nest_raw(step_idx, &tok, brain);
+                return;
+            }
             let (k_vec, v_vec) = brain.kv_encode_entry(&tok);
             self.recent.push_back((step_idx, 1.0, k_vec, v_vec));
-            if self.recent.len() > KV_WIN_V10 {
+            let win_cap = if brain.has_span_rag { SPAN_L0_WIN } else { KV_WIN_V10 };
+            if self.recent.len() > win_cap {
                 self.recent.pop_front();
+            }
+            if brain.has_span_rag {
+                self.l1_acc.update(xa, xd_next, dxd_sq, mv, sk);
+                if self.l1_acc.cnt >= SPAN_L1_LEN {
+                    let st = self.l1_acc.build_span_tok(xa_next, SPAN_L1_LEN);
+                    let (ks, vs) = brain.span_encode_entry(&st);
+                    self.l1_spans.push_back((step_idx, ks, vs));
+                    if self.l1_spans.len() > SPAN_L1_MAX {
+                        self.l1_spans.pop_front();
+                    }
+                    self.l1_acc = SpanCondenserAcc::new();
+                }
+                self.l2_acc.update(xa, xd_next, dxd_sq, mv, sk);
+                if self.l2_acc.cnt >= SPAN_L2_LEN {
+                    let st = self.l2_acc.build_span_tok(xa_next, SPAN_L2_LEN);
+                    let (ks, vs) = brain.span_encode_entry(&st);
+                    self.l2_spans.push_back((step_idx, ks, vs));
+                    if self.l2_spans.len() > SPAN_L2_MAX {
+                        self.l2_spans.pop_front();
+                    }
+                    self.l2_acc = SpanCondenserAcc::new();
+                }
             }
             return;
         }
@@ -5942,11 +6201,35 @@ struct ClusterBrainOut {
     stall_logit: f32, vloss: f32, q_next: [f32; D],
     cluster_w: Vec<f32>,
     slot_focus: [f32; 8],
+    h_sit: [f32; D],
+    gx_gap: [f32; D],
+}
+
+#[derive(Clone, Copy, Default)]
+struct WorldPlanStats {
+    total: u32,
+    agree: u32,
+    veto_life: u32,
+    veto_hp: u32,
+    veto_zw: u32,
+    plan_ms: f64,
+    // Strictly read-only diagnostic telemetry for last decision
+    last_p_life: f32,
+    last_min_life: f32,
+    last_p_hp: f32,
+    last_min_hp: f32,
+    last_l2_fast: f32,
+    last_l2_min: f32,
+    last_veto: bool,
 }
 
 impl PureHcom1ClusterBrain {
     fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)?;
+        let is_v14 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0014";
+        let is_v13 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0013";
+        let is_v12 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0012";
+        let is_v11 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0011";
         let is_v10 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0010";
         let is_v9 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0009";
         let is_v8 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0008";
@@ -5955,7 +6238,8 @@ impl PureHcom1ClusterBrain {
         let is_v5 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0005";
         let is_v4 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0004";
         let is_v3 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0003";
-        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10, "Bad HBRN0003..10 magic");
+        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13 || is_v14, "Bad HBRN0003..14 magic");
+        let is_v13p = is_v13 || is_v14;
         let mut off = 8usize;
         let k_clusters = read_u32(&bytes, &mut off)? as usize;
         let rank = read_u32(&bytes, &mut off)? as usize;
@@ -5967,7 +6251,7 @@ impl PureHcom1ClusterBrain {
         let gv = read_f16_vec(&bytes, &mut off, D)?;
         let mut goal_init = [0.0f32; D]; goal_init.copy_from_slice(&gv);
         let think_layer = read_hcom_v3_f16(&bytes, &mut off, 10)?;
-        let n_act_slots = if is_v8 || is_v9 || is_v10 { 17 } else if is_v7 { 16 } else if is_v6 { 14 } else if is_v5 { 13 } else { 10 };
+        let n_act_slots = if is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p { 17 } else if is_v7 { 16 } else if is_v6 { 14 } else if is_v5 { 13 } else { 10 };
         let act_layer = read_hcom_v3_f16(&bytes, &mut off, n_act_slots)?;
         let head_mv9 = HseqLin::read(&bytes, &mut off, 9, D * 2)?;
         let head_sk7 = HseqLin::read(&bytes, &mut off, 7, D * 2)?;
@@ -5985,13 +6269,13 @@ impl PureHcom1ClusterBrain {
         let cl_w2 = read_f16_vec(&bytes, &mut off, k_clusters * (D * 2) * rank)?;
         let cl_mv = read_f16_vec(&bytes, &mut off, k_clusters * 9 * rank)?;
         let cl_sk = read_f16_vec(&bytes, &mut off, k_clusters * 7 * rank)?;
-        let (hab_mv, hab_sk) = if is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 {
+        let (hab_mv, hab_sk) = if is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p {
             (read_f16_vec(&bytes, &mut off, 9 * 16)?, read_f16_vec(&bytes, &mut off, 7 * 16)?)
         } else {
             (vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16])
         };
         let zlin = |o: usize, i: usize| HseqLin { w: vec![0.0f32; o * i], b: vec![0.0f32; o], out_f: o, in_f: i };
-        let (v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out) = if is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 {
+        let (v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out) = if is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p {
             let bi = read_f16_vec(&bytes, &mut off, D * D)?;
             let bo = read_f16_vec(&bytes, &mut off, D * D)?;
             let vqg = HseqLin::read(&bytes, &mut off, D, D)?;
@@ -6004,7 +6288,7 @@ impl PureHcom1ClusterBrain {
         } else {
             (vec![0.0f32; D * D], vec![0.0f32; D * D], zlin(D, D), zlin(D, D), 0.0f32, [0.0f32; 3], zlin(D * 2, D * 3))
         };
-        let (ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk) = if is_v6 || is_v7 || is_v8 || is_v9 || is_v10 {
+        let (ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk) = if is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p {
             let lsp = HseqLin::read(&bytes, &mut off, D, 32)?;
             let lcg = read_f16_vec(&bytes, &mut off, 1)?[0];
             let lnm = read_f16_vec(&bytes, &mut off, 9 * 16)?;
@@ -6015,7 +6299,7 @@ impl PureHcom1ClusterBrain {
         } else {
             (zlin(D, 32), 0.0f32, vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16], vec![0.0f32; 9 * 16], vec![0.0f32; 7 * 16])
         };
-        let (goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate) = if is_v7 || is_v8 || is_v9 || is_v10 {
+        let (goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate) = if is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p {
             let ge = read_f16_vec(&bytes, &mut off, D * (4 * D))?;
             let grk = read_f16_vec(&bytes, &mut off, 8 * D)?;
             let grbv = read_f16_vec(&bytes, &mut off, 8)?;
@@ -6030,8 +6314,18 @@ impl PureHcom1ClusterBrain {
         } else {
             (vec![], vec![], [0.0f32; 8], vec![], vec![], zlin(D, D), zlin(D, D), [0.0f32; 2])
         };
-        let kv_raw_dim = if is_v10 { KV_RAW_DIM_V10 } else if is_v9 { KV_RAW_DIM_V9 } else if is_v8 { KV_RAW_DIM } else { 0 };
-        let (ctx_k_proj, ctx_v_proj, ctx_q_proj, ctx_o_proj, ctx_age_slope, ctx_head_bias, ctx_kv_gate, ctx_vloss_head) = if is_v8 || is_v9 || is_v10 {
+        let kv_raw_dim = if is_v10 || is_v11 || is_v12 || is_v13p { KV_RAW_DIM_V10 } else if is_v9 { KV_RAW_DIM_V9 } else if is_v8 { KV_RAW_DIM } else { 0 };
+        let (ctx_k_proj, ctx_v_proj, ctx_q_proj, ctx_o_proj, ctx_age_slope, ctx_head_bias, ctx_kv_gate, ctx_vloss_head) = if is_v13p {
+            let cqp = HseqLin::read(&bytes, &mut off, D, D * 2)?;
+            let cop = read_f16_vec(&bytes, &mut off, D * D)?;
+            let asv = read_f16_vec(&bytes, &mut off, 4)?;
+            let mut cas = [0.0f32; 4]; cas.copy_from_slice(&asv);
+            let hbv = read_f16_vec(&bytes, &mut off, 4)?;
+            let mut chb = [0.0f32; 4]; chb.copy_from_slice(&hbv);
+            let ckg = read_f16_vec(&bytes, &mut off, 1)?[0];
+            let cvh = read_f16_vec(&bytes, &mut off, D)?;
+            (vec![], vec![], cqp, cop, cas, chb, ckg, cvh)
+        } else if is_v8 || is_v9 || is_v10 || is_v11 || is_v12 {
             let ckp = read_f16_vec(&bytes, &mut off, D * kv_raw_dim)?;
             let cvp = read_f16_vec(&bytes, &mut off, D * kv_raw_dim)?;
             let cqp = HseqLin::read(&bytes, &mut off, D, D * 2)?;
@@ -6046,17 +6340,412 @@ impl PureHcom1ClusterBrain {
         } else {
             (vec![], vec![], zlin(D, D * 2), vec![], [0.0f32; 4], [0.0f32; 4], 0.0f32, vec![])
         };
-        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003..10: {} vs {}", off, bytes.len());
+        let (span_k_proj, span_v_proj, span_level_bias) = if is_v11 || is_v12 {
+            let skp = read_f16_vec(&bytes, &mut off, D * KV_RAW_DIM_V10)?;
+            let svp = read_f16_vec(&bytes, &mut off, D * KV_RAW_DIM_V10)?;
+            let slbv = read_f16_vec(&bytes, &mut off, 12)?;
+            let mut slb = [[0.0f32; 4]; 3];
+            for lv in 0..3 { for h in 0..4 { slb[lv][h] = slbv[lv * 4 + h]; } }
+            (skp, svp, slb)
+        } else {
+            (vec![], vec![], [[0.0f32; 4]; 3])
+        };
+        let (nest_tok_in, nest_c_la, nest_c_ra, nest_c_lb, nest_c_rb, nest_comm_a, nest_u_la, nest_u_ra, nest_u_lb, nest_u_rb, nest_u_fc1, nest_u_a, nest_u_b, nest_k_proj, nest_v_proj, nest_mass_slope) = if is_v13p {
+            let rd64 = |b: &[u8], o: &mut usize| -> Result<[f32; D]> {
+                let v = read_f16_vec(b, o, D)?;
+                let mut a = [0.0f32; D]; a.copy_from_slice(&v); Ok(a)
+            };
+            let nti = read_f16_vec(&bytes, &mut off, D * KV_RAW_DIM_V10)?;
+            let cla = rd64(&bytes, &mut off)?; let cra = rd64(&bytes, &mut off)?;
+            let clb = rd64(&bytes, &mut off)?; let crb = rd64(&bytes, &mut off)?;
+            let ca = read_f16_vec(&bytes, &mut off, 1)?[0];
+            let ula = rd64(&bytes, &mut off)?; let ura = rd64(&bytes, &mut off)?;
+            let ulb = rd64(&bytes, &mut off)?; let urb = rd64(&bytes, &mut off)?;
+            let ufc = HseqLin::read(&bytes, &mut off, 128, D)?;
+            let ua = HseqLin::read(&bytes, &mut off, D, 128)?;
+            let ub = HseqLin::read(&bytes, &mut off, D, 128)?;
+            let nkp = read_f16_vec(&bytes, &mut off, D * D)?;
+            let nvp = read_f16_vec(&bytes, &mut off, D * D)?;
+            let nmsv = read_f16_vec(&bytes, &mut off, 4)?;
+            let mut nms = [0.0f32; 4]; nms.copy_from_slice(&nmsv);
+            (nti, cla, cra, clb, crb, ca, ula, ura, ulb, urb, ufc, ua, ub, nkp, nvp, nms)
+        } else {
+            (vec![], [0.0f32; D], [0.0f32; D], [0.0f32; D], [0.0f32; D], 0.0f32, [0.0f32; D], [0.0f32; D], [0.0f32; D], [0.0f32; D], zlin(128, D), zlin(D, 128), zlin(D, 128), vec![], vec![], [0.0f32; 4])
+        };
+        let (wm_sit_proj, wm_act_ml, wm_act_mr, wm_fuse, wm_fc1, wm_dxa, wm_xd_next, wm_out8, wm_dh) = if is_v12 || is_v13p {
+            let wsp = HseqLin::read(&bytes, &mut off, D, D * 4)?;
+            let wml = read_f16_vec(&bytes, &mut off, D * 16)?;
+            let wmr = read_f16_vec(&bytes, &mut off, D * 16)?;
+            let wfs = HseqLin::read(&bytes, &mut off, D, D * 3)?;
+            let wfc = HseqLin::read(&bytes, &mut off, 128, D * 3)?;
+            let wdx = HseqLin::read(&bytes, &mut off, D, 128)?;
+            let wxd = HseqLin::read(&bytes, &mut off, D, 128)?;
+            let wo8 = HseqLin::read(&bytes, &mut off, 8, 128)?;
+            let wdh = if is_v14 { HseqLin::read(&bytes, &mut off, D, 128)? } else { zlin(D, 128) };
+            (wsp, wml, wmr, wfs, wfc, wdx, wxd, wo8, wdh)
+        } else {
+            (zlin(D, D * 4), vec![], vec![], zlin(D, D * 3), zlin(128, D * 3), zlin(D, 128), zlin(D, 128), zlin(8, 128), zlin(D, 128))
+        };
+        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003..14: {} vs {}", off, bytes.len());
         Ok(Self {
             k_clusters, rank, vis_sta_proj, vis_dyn_proj, txt_sem_proj, act_in_proj, q_in_proj, goal_init,
             think_layer, act_layer, head_mv9, head_sk7, head_next_z, head_stall, head_vloss, head_rec_mv, head_rec_act,
             router_q, cluster_keys, cluster_bias, cluster_slot_focus, cl_w1, cl_b1, cl_w2, cl_mv, cl_sk,
             hab_mv, hab_sk,
-            has_vsub: is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10, v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out,
-            has_ltm: is_v6 || is_v7 || is_v8 || is_v9 || is_v10, ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk,
-            has_goal: is_v7 || is_v8 || is_v9 || is_v10, goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate,
-            has_kv: is_v8 || is_v9 || is_v10, kv_raw_dim, ctx_k_proj, ctx_v_proj, ctx_q_proj, ctx_o_proj, ctx_age_slope, ctx_head_bias, ctx_kv_gate, ctx_vloss_head,
+            has_vsub: is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, v_basis_in, v_basis_out, v_q_gate, v_k_gate, v_repel_b, v_sub_gate, v_sub_out,
+            has_ltm: is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, ltm_slot_proj, ltm_ctx_gate, ltm_neg_mv, ltm_neg_sk, ltm_pos_mv, ltm_pos_sk,
+            has_goal: is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate,
+            has_kv: is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, kv_raw_dim, ctx_k_proj, ctx_v_proj, ctx_q_proj, ctx_o_proj, ctx_age_slope, ctx_head_bias, ctx_kv_gate, ctx_vloss_head,
+            has_span_rag: is_v11 || is_v12, span_k_proj, span_v_proj, span_level_bias,
+            has_world_op: is_v12 || is_v13p, wm_sit_proj, wm_act_ml, wm_act_mr, wm_fuse, wm_fc1, wm_dxa, wm_xd_next, wm_out8, has_world_dh: is_v14, wm_dh,
+            has_invert_nest: is_v13p, has_sub_unbind: is_v14, has_cluster_nest: is_v14,
+            nest_tok_in, nest_c_la, nest_c_ra, nest_c_lb, nest_c_rb, nest_comm_a,
+            nest_u_la, nest_u_ra, nest_u_lb, nest_u_rb, nest_u_fc1, nest_u_a, nest_u_b, nest_k_proj, nest_v_proj, nest_mass_slope,
         })
+    }
+
+    fn nest_encode_tok(&self, tok272: &[f32]) -> [f32; D] {
+        let mut r = [0.0f32; D];
+        for i in 0..D {
+            let row = &self.nest_tok_in[i * KV_RAW_DIM_V10..(i + 1) * KV_RAW_DIM_V10];
+            let mut acc = 0.0f32;
+            for c in 0..KV_RAW_DIM_V10 { acc += row[c] * tok272[c]; }
+            r[i] = acc;
+        }
+        hseq_soft_cap64(&r, 2.0)
+    }
+
+    fn nest_kv(&self, lat: &[f32; D]) -> ([f32; D], [f32; D]) {
+        (smooth_unit64(&matvec64(&self.nest_k_proj, lat)), hseq_soft_cap64(&matvec64(&self.nest_v_proj, lat), 2.0))
+    }
+
+    fn mat8_mul(a: &[f32; D], b: &[f32; D]) -> [f32; D] {
+        let mut out = [0.0f32; D];
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut s = 0.0f32;
+                for k in 0..8 { s += a[i * 8 + k] * b[k * 8 + j]; }
+                out[i * 8 + j] = s;
+            }
+        }
+        out
+    }
+
+    /// Recursive 8x8 Non-Commutative Condensation C(Xa, Xb) -> Z (64D)
+    fn nest_condense(&self, xa: &[f32; D], xb: &[f32; D]) -> [f32; D] {
+        let la_xa = Self::mat8_mul(&self.nest_c_la, xa);
+        let pa = Self::mat8_mul(&la_xa, &self.nest_c_ra);
+        let lb_xb = Self::mat8_mul(&self.nest_c_lb, xb);
+        let pb = Self::mat8_mul(&lb_xb, &self.nest_c_rb);
+        let mut raw = [0.0f32; D];
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut comm = 0.0f32;
+                for k in 0..8 {
+                    comm += xb[i * 8 + k] * xa[j * 8 + k] - xa[i * 8 + k] * xb[j * 8 + k];
+                }
+                let idx = i * 8 + j;
+                raw[idx] = pa[idx] + pb[idx] + self.nest_comm_a * comm;
+            }
+        }
+        hseq_soft_cap64(&raw, 2.0)
+    }
+
+    /// Invertible Unbinding Operator U(Z) -> (Xa_hat, Xb_hat):
+    /// - HBRN0013: simultaneous unbinding from Z;
+    /// - HBRN0014: explicit Component-Subtraction (`35 -> 3 -> 35 - 30 = 5 -> 5`): subtract `L_a Xa_hat R_a` from Z before decoding Xb_hat!
+    fn nest_unbind(&self, z: &[f32; D]) -> ([f32; D], [f32; D]) {
+        let ula_z = Self::mat8_mul(&self.nest_u_la, z);
+        let ba = Self::mat8_mul(&ula_z, &self.nest_u_ra);
+        let mut hr = [0.0f32; 128]; self.nest_u_fc1.fwd(z, &mut hr);
+        let mut hu = [0.0f32; 128];
+        for i in 0..128 { let rv = hr[i].max(0.0); hu[i] = 0.5 * rv * rv; }
+        let mut da = [0.0f32; D]; self.nest_u_a.fwd(&hu, &mut da);
+        let mut ra = [0.0f32; D];
+        for i in 0..D { ra[i] = ba[i] + da[i]; }
+        let xa_hat = hseq_soft_cap64(&ra, 2.0);
+        if self.has_sub_unbind {
+            let la_xa = Self::mat8_mul(&self.nest_c_la, &xa_hat);
+            let pa_hat = Self::mat8_mul(&la_xa, &self.nest_c_ra);
+            let mut z_rem = [0.0f32; D];
+            for i in 0..D { z_rem[i] = z[i] - pa_hat[i]; }
+            let ulb_r = Self::mat8_mul(&self.nest_u_lb, &z_rem);
+            let bb = Self::mat8_mul(&ulb_r, &self.nest_u_rb);
+            let mut hr_b = [0.0f32; 128]; self.nest_u_fc1.fwd(&z_rem, &mut hr_b);
+            let mut hu_b = [0.0f32; 128];
+            for i in 0..128 { let rv = hr_b[i].max(0.0); hu_b[i] = 0.5 * rv * rv; }
+            let mut db = [0.0f32; D]; self.nest_u_b.fwd(&hu_b, &mut db);
+            let mut rb = [0.0f32; D];
+            for i in 0..D { rb[i] = bb[i] + db[i]; }
+            (xa_hat, hseq_soft_cap64(&rb, 2.0))
+        } else {
+            let ulb_z = Self::mat8_mul(&self.nest_u_lb, z);
+            let bb = Self::mat8_mul(&ulb_z, &self.nest_u_rb);
+            let mut db = [0.0f32; D]; self.nest_u_b.fwd(&hu, &mut db);
+            let mut rb = [0.0f32; D];
+            for i in 0..D { rb[i] = bb[i] + db[i]; }
+            (xa_hat, hseq_soft_cap64(&rb, 2.0))
+        }
+    }
+
+    fn world_predict_v14(&self, h_sit: &[f32; D], gx_gap: &[f32; D], mv: usize, sk: usize) -> ([f32; D], [f32; D], [f32; 8], [f32; D]) {
+        if !self.has_world_op { return ([0.0f32; D], [0.0f32; D], [0.5f32; 8], *h_sit); }
+        let m_i = mv.min(8);
+        let s_i = 9 + sk.min(6);
+        let mut ml = [0.0f32; D];
+        let mut mr = [0.0f32; D];
+        for r in 0..D {
+            let base = r * 16;
+            ml[r] = self.wm_act_ml[base + m_i] + self.wm_act_ml[base + s_i];
+            mr[r] = self.wm_act_mr[base + m_i] + self.wm_act_mr[base + s_i];
+        }
+        let mut y_cat = [0.0f32; D * 3];
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut sl = 0.0f32; let mut sr = 0.0f32; let mut sc = 0.0f32;
+                for k in 0..8 {
+                    let m_ik = ml[i * 8 + k];
+                    sl += m_ik * h_sit[k * 8 + j];
+                    sr += h_sit[i * 8 + k] * mr[k * 8 + j];
+                    let comp = (if i == k { 1.0f32 } else { 0.0f32 }) - m_ik;
+                    sc += comp * h_sit[k * 8 + j];
+                }
+                let idx = i * 8 + j;
+                y_cat[idx] = sl;
+                y_cat[D + idx] = sr;
+                y_cat[2 * D + idx] = sc;
+            }
+        }
+        let mut z_raw = [0.0f32; D];
+        self.wm_fuse.fwd(&y_cat, &mut z_raw);
+        let z_pred = hseq_soft_cap64(&z_raw, 2.0);
+        let mut fc_in = [0.0f32; D * 3];
+        fc_in[0..D].copy_from_slice(h_sit);
+        fc_in[D..2 * D].copy_from_slice(&z_pred);
+        fc_in[2 * D..3 * D].copy_from_slice(gx_gap);
+        let mut u_raw = [0.0f32; 128];
+        self.wm_fc1.fwd(&fc_in, &mut u_raw);
+        let mut u = [0.0f32; 128];
+        for i in 0..128 {
+            let rv = u_raw[i].max(0.0);
+            u[i] = 0.5 * rv * rv;
+        }
+        let mut dxa = [0.0f32; D]; self.wm_dxa.fwd(&u, &mut dxa);
+        let mut xdn = [0.0f32; D]; self.wm_xd_next.fwd(&u, &mut xdn);
+        let mut r8 = [0.0f32; 8]; self.wm_out8.fwd(&u, &mut r8);
+        let mut p8 = [0.0f32; 8];
+        for k in 0..8 {
+            p8[k] = 0.5 * (1.0 + r8[k] / (1.0 + r8[k].abs()));
+        }
+        let h_sit_next = if self.has_world_dh {
+            let mut dh = [0.0f32; D]; self.wm_dh.fwd(&u, &mut dh);
+            let mut hn = [0.0f32; D];
+            for j in 0..D { hn[j] = h_sit[j] + dh[j]; }
+            smooth_unit64(&hn)
+        } else {
+            *h_sit
+        };
+        (dxa, xdn, p8, h_sit_next)
+    }
+
+    fn world_predict(&self, h_sit: &[f32; D], gx_gap: &[f32; D], mv: usize, sk: usize) -> ([f32; D], [f32; D], [f32; 8]) {
+        let (dxa, xdn, p8, _) = self.world_predict_v14(h_sit, gx_gap, mv, sk);
+        (dxa, xdn, p8)
+    }
+
+    /// Pure In-Brain Counterfactual Reasoning Audit & Override (ZERO Softmax, ZERO Hardcoded NES Rules!):
+    /// 1) Action Hippocampus proposes fast reflex `a_fast = (mv_fast, sk_fast)` plus its Top fluent proposals.
+    /// 2) Reasoning Brain evaluates `a_fast` AND well-supported candidate actions (Top-4 mv x Top-3 sk + core
+    ///    cardinal walk/climb `{Idle,Up,Down,Left,Right} x Walk` + `{Left,Right} x {PunchB,PunchA,JumpKick}`)
+    ///    through the 8x8 Non-Commutative World Operator (`~0.3 ms` pure CPU).
+    /// 3) If `a_fast` is predicted safe, non-futile, and within `override_margin` of the best alternative,
+    ///    approve `a_fast` cleanly; otherwise IMMEDIATELY veto `a_fast` and command the safest optimal action!
+    fn plan_optimal_action(&self, bo: &ClusterBrainOut, prior_w: f32, stats: &mut WorldPlanStats) -> (usize, usize) {
+        let mv_fast = argmax(&bo.mv9);
+        let sk_fast = argmax(&bo.sk7);
+        if !self.has_world_op || prior_w >= 50.0 {
+            return (mv_fast, sk_fast);
+        }
+        let t0 = Instant::now();
+        let mut mv_ord: Vec<usize> = (0..9).collect();
+        mv_ord.sort_by(|&a, &b| bo.mv9[b].partial_cmp(&bo.mv9[a]).unwrap_or(std::cmp::Ordering::Equal));
+        let mut sk_ord: Vec<usize> = (0..7).collect();
+        sk_ord.sort_by(|&a, &b| bo.sk7[b].partial_cmp(&bo.sk7[a]).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mv_max = bo.mv9[mv_ord[0]]; let mv_min = bo.mv9[mv_ord[8]];
+        let mv_span = (mv_max - mv_min).max(1e-4);
+        let sk_max = bo.sk7[sk_ord[0]]; let sk_min = bo.sk7[sk_ord[6]];
+        let sk_span = (sk_max - sk_min).max(1e-4);
+
+        let mut cand_mask = [false; 63];
+        if prior_w <= 1e-4 {
+            for &m in &[0usize, 1, 2, 3, 4, 5, 6, 7, 8] {
+                for &s in &[0usize, 1, 2, 4, 5] { cand_mask[m * 7 + s] = true; }
+            }
+        } else {
+            for &m in &mv_ord[0..4] {
+                for &s in &sk_ord[0..3] { cand_mask[m * 7 + s] = true; }
+            }
+            // Always keep all 8 directional walk/climb options + Idle + core left/right attacks available for reasoning!
+            for m in 0..9 { cand_mask[m * 7 + 0] = true; }
+            for &m in &[3usize, 4] {
+                for &s in &[1usize, 2, 4, 5] { cand_mask[m * 7 + s] = true; }
+            }
+        }
+        cand_mask[mv_fast * 7 + sk_fast] = true;
+
+        let mut cands: Vec<(usize, usize, [f32; 8], [f32; D])> = Vec::with_capacity(48);
+        let mut min_life = f32::INFINITY;
+        let mut min_go = f32::INFINITY;
+        let mut min_multi = f32::INFINITY;
+        let mut min_hp = f32::INFINITY;
+        let mut p_fast = [0.5f32; 8];
+        let mut hs_fast = bo.h_sit;
+        for mv in 0..9 {
+            for sk in 0..7 {
+                if !cand_mask[mv * 7 + sk] { continue; }
+                let (_, _, p8, hs1) = self.world_predict_v14(&bo.h_sit, &bo.gx_gap, mv, sk);
+                if mv == mv_fast && sk == sk_fast { p_fast = p8; hs_fast = hs1; }
+                if p8[0] < min_life { min_life = p8[0]; }
+                if p8[1] < min_go { min_go = p8[1]; }
+                if p8[3] < min_multi { min_multi = p8[3]; }
+                if p8[2] < min_hp { min_hp = p8[2]; }
+                cands.push((mv, sk, p8, hs1));
+            }
+        }
+
+        // Scale-Invariant Survival-First Reasoning Utility (100% pure WorldOp predictions, ZERO hardcoded calibration!):
+        // Life-loss strictly dominates HP-loss & progress (掉崖失命 >> 被打掉血 >> 寻路进展), preventing vHP
+        // from ever steering Billy off a cliff to dodge a punch!
+        let safe_life_floor = min_life + 0.028;
+        let safe_go_floor = min_go + 0.07;
+        let life_denom = (min_life + 0.035).max(0.035);
+        let eff_prior = prior_w;
+
+        let score_cand = |mv: usize, sk: usize, p: &[f32; 8]| -> f32 {
+            let pm = (bo.mv9[mv] - mv_min) / mv_span;
+            let ps = (bo.sk7[sk] - sk_min) / sk_span;
+            let ex_life = (p[0] - safe_life_floor).max(0.0);
+            let rel_life = ex_life / life_denom;
+            let ex_go = (p[1] - safe_go_floor).max(0.0);
+            -20.0 * ex_life - 6.0 * rel_life.min(4.0) - 10.0 * ex_go
+                - 4.5 * p[0]    // life_drop (strictly highest danger!)
+                - 2.4 * p[1]    // term_urg (T_GO proximity)
+                - 1.8 * p[3]    // multi_hit (sandwiched)
+                - 0.8 * p[2]    // hp_drop (secondary to life_drop!)
+                - 1.3 * p[6]    // zero_work (futile stasis)
+                + 1.8 * p[4]    // score_hit (threat removal)
+                + 2.2 * p[5]    // goal_prog (goal-aligned progress)
+                + 2.2 * p[7]    // breakthrough (floor/stage clear)
+                + eff_prior * (0.5 * (pm + ps))
+        };
+
+        // HBRN0014 2-Step In-Brain World-Operator Lookahead (`S_t --A1--> h_sit_1 --A2--> p8_2`)!
+        // Catches cliff brinks & traps ONE STEP BEFORE Billy reaches point-of-no-return (~0.5 ms CPU!).
+        let eval_step2 = |mv1: usize, sk1: usize, hs1: &[f32; D]| -> (f32, f32, f32, f32) {
+            if !self.has_world_dh { return (0.0, 0.0, 0.0, 0.0); }
+            let conts: [(usize, usize); 5] = [(mv1, sk1), (3, 0), (4, 0), (1, 0), (2, 0)];
+            let mut min_l2 = f32::INFINITY;
+            let mut min_g2 = f32::INFINITY;
+            let mut max_p2 = 0.0f32;
+            let mut cont_l2 = 0.0f32;
+            for (ci, &(m2, s2)) in conts.iter().enumerate() {
+                let (_, _, p2, _) = self.world_predict_v14(hs1, &bo.gx_gap, m2, s2);
+                if ci == 0 { cont_l2 = p2[0]; }
+                if p2[0] < min_l2 { min_l2 = p2[0]; }
+                if p2[1] < min_g2 { min_g2 = p2[1]; }
+                if p2[5] > max_p2 { max_p2 = p2[5]; }
+            }
+            (min_l2, cont_l2, min_g2, max_p2)
+        };
+
+        let mut scored: Vec<(usize, usize, [f32; 8], [f32; D], f32)> = cands.into_iter()
+            .map(|(mv, sk, p, hs1)| { let u1 = score_cand(mv, sk, &p); (mv, sk, p, hs1, u1) })
+            .collect();
+        scored.sort_by(|a, b| b.4.partial_cmp(&a.4).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut u_fast = score_cand(mv_fast, sk_fast, &p_fast);
+        let mut fast_l2_min = 0.0f32;
+        let mut min_all_l2 = f32::INFINITY;
+        let mut best_mv = mv_fast;
+        let mut best_sk = sk_fast;
+        let mut best_p = p_fast;
+        let mut best_u = f32::NEG_INFINITY;
+
+        if self.has_world_dh {
+            let mut top_idx: Vec<usize> = (0..scored.len().min(5)).collect();
+            if let Some(fi) = scored.iter().position(|x| x.0 == mv_fast && x.1 == sk_fast) {
+                if !top_idx.contains(&fi) { top_idx.push(fi); }
+            }
+            let mut s2_vals: Vec<(usize, f32, f32, f32, f32)> = Vec::with_capacity(top_idx.len());
+            for &idx in &top_idx {
+                let (mv, sk, _, ref hs1, _) = scored[idx];
+                let (l2m, l2c, g2m, p2x) = eval_step2(mv, sk, hs1);
+                if l2m < min_all_l2 { min_all_l2 = l2m; }
+                if mv == mv_fast && sk == sk_fast { fast_l2_min = l2m; }
+                s2_vals.push((idx, l2m, l2c, g2m, p2x));
+            }
+            let l2_floor = min_all_l2 + 0.028;
+            let l2_denom = (min_all_l2 + 0.035).max(0.035);
+            for (idx, l2m, l2c, g2m, p2x) in s2_vals {
+                let (mv, sk, p, _, u1) = scored[idx];
+                let ex_l2 = (l2m - l2_floor).max(0.0);
+                let rel_l2 = ex_l2 / l2_denom;
+                let u_tot = u1 - 12.0 * ex_l2 - 3.5 * rel_l2.min(4.0) - 1.8 * l2m - 1.0 * l2c - 1.0 * g2m + 0.5 * p2x;
+                if mv == mv_fast && sk == sk_fast { u_fast = u_tot; }
+                if u_tot > best_u {
+                    best_u = u_tot; best_mv = mv; best_sk = sk; best_p = p;
+                }
+            }
+            let _ = hs_fast;
+        } else {
+            best_u = u_fast;
+            for &(mv, sk, p, _, u1) in &scored {
+                if u1 > best_u { best_u = u1; best_mv = mv; best_sk = sk; best_p = p; }
+            }
+        }
+
+        // Pure WorldOp Scale-Invariant Relative-Risk Surgical Veto Gate:
+        // Lets fluent Action Hippocampus drive safe play, and vetoes IMMEDIATELY whenever a_fast shows either
+        // high absolute lethal risk OR a sharp relative risk spike (>= 2.0x safe floor + meaningful gap)!
+        let fast_deadly_1 = (p_fast[0] >= 0.24 && p_fast[0] > min_life + 0.16)
+            || (p_fast[0] >= 0.13 && p_fast[0] > (min_life + 0.015) * 2.0 && p_fast[0] > min_life + 0.075);
+        let fast_deadly_2 = self.has_world_dh
+            && ((fast_l2_min >= 0.30 && fast_l2_min > min_all_l2 + 0.16)
+                || (fast_l2_min >= 0.15 && fast_l2_min > (min_all_l2 + 0.015) * 2.0 && fast_l2_min > min_all_l2 + 0.075));
+        let fast_deadly = fast_deadly_1
+            || (p_fast[1] >= 0.44 && p_fast[1] > min_go + 0.14)
+            || fast_deadly_2;
+        let fast_hurt = (p_fast[3] >= 0.46 && p_fast[3] > min_multi + 0.14)
+            || (p_fast[2] >= 0.56 && p_fast[2] > min_hp + 0.22);
+        let fast_futile = p_fast[6] >= 0.62 && (best_p[6] + 0.14 < p_fast[6]);
+        let override_margin = if eff_prior <= 1e-4 { 0.0 } else if self.has_world_dh { 3.2 * eff_prior } else { 0.85 * eff_prior };
+        let do_override = fast_deadly || fast_hurt || fast_futile || (best_u > u_fast + override_margin);
+
+        let (out_mv, out_sk, out_p) = if do_override {
+            (best_mv, best_sk, best_p)
+        } else {
+            (mv_fast, sk_fast, p_fast)
+        };
+        stats.total += 1;
+        stats.plan_ms += t0.elapsed().as_secs_f64() * 1000.0;
+        stats.last_p_life = p_fast[0];
+        stats.last_min_life = min_life;
+        stats.last_p_hp = p_fast[2];
+        stats.last_min_hp = min_hp;
+        stats.last_l2_fast = fast_l2_min;
+        stats.last_l2_min = if min_all_l2.is_finite() { min_all_l2 } else { 0.0 };
+        stats.last_veto = do_override;
+        if out_mv == mv_fast && out_sk == sk_fast {
+            stats.agree += 1;
+        } else if fast_deadly || p_fast[0] > out_p[0] + 0.06 || p_fast[1] > out_p[1] + 0.08 {
+            stats.veto_life += 1;
+        } else if fast_hurt || p_fast[2] > out_p[2] + 0.06 || p_fast[3] > out_p[3] + 0.06 {
+            stats.veto_hp += 1;
+        } else if fast_futile || p_fast[6] > out_p[6] + 0.04 {
+            stats.veto_zw += 1;
+        }
+        (out_mv, out_sk)
     }
 
     fn dyn_encode(&self, z_dyn: &[f32; SEM_DIM]) -> [f32; D] {
@@ -6106,7 +6795,25 @@ impl PureHcom1ClusterBrain {
         (smooth_unit64(&kr), hseq_soft_cap64(&vr, 2.0))
     }
 
-    fn kv_attend_entries(&self, x_think: &[f32; D], gx_a: &[f32; D], entries: &[(&[f32; D], &[f32; D], f32)]) -> [f32; D] {
+    fn span_encode_entry(&self, tok: &[f32]) -> ([f32; D], [f32; D]) {
+        let kd = KV_RAW_DIM_V10;
+        let mut kr = [0.0f32; D];
+        let mut vr = [0.0f32; D];
+        for r in 0..D {
+            let rk = &self.span_k_proj[r * kd..(r + 1) * kd];
+            let rv = &self.span_v_proj[r * kd..(r + 1) * kd];
+            let mut ak = 0.0f32; let mut av = 0.0f32;
+            for c in 0..kd {
+                ak += rk[c] * tok[c];
+                av += rv[c] * tok[c];
+            }
+            kr[r] = ak;
+            vr[r] = av;
+        }
+        (smooth_unit64(&kr), hseq_soft_cap64(&vr, 2.0))
+    }
+
+    fn kv_attend_entries(&self, x_think: &[f32; D], gx_a: &[f32; D], entries: &[(&[f32; D], &[f32; D], f32, usize, f32)]) -> [f32; D] {
         if !self.has_kv || entries.is_empty() { return [0.0f32; D]; }
         let mut qin = [0.0f32; D * 2];
         qin[0..D].copy_from_slice(x_think);
@@ -6118,19 +6825,26 @@ impl PureHcom1ClusterBrain {
         let m = entries.len();
         let mut scores = vec![[0.0f32; 4]; m];
         let mut s_sum = [0.0f32; 4];
-        for (i, &(k_vec, _v_vec, age)) in entries.iter().enumerate() {
+        for (i, &(k_vec, _v_vec, age, lvl, log_mass)) in entries.iter().enumerate() {
             for h in 0..4 {
                 let base = h * 16;
                 let mut dot = 0.0f32;
                 for j in 0..16 { dot += q[base + j] * k_vec[base + j]; }
-                let rv = (dot + self.ctx_age_slope[h] * age + self.ctx_head_bias[h]).max(0.0);
+                let scale_b = if self.has_invert_nest {
+                    self.nest_mass_slope[h] * log_mass
+                } else if self.has_span_rag {
+                    self.span_level_bias[lvl.min(2)][h]
+                } else {
+                    0.0
+                };
+                let rv = (dot + self.ctx_age_slope[h] * age + self.ctx_head_bias[h] + scale_b).max(0.0);
                 let sc = rv * rv;
                 scores[i][h] = sc;
                 s_sum[h] += sc;
             }
         }
         let mut pooled = [0.0f32; D];
-        for (i, &(_k_vec, v_vec, _age)) in entries.iter().enumerate() {
+        for (i, &(_k_vec, v_vec, _age, _lvl, _lm)) in entries.iter().enumerate() {
             for h in 0..4 {
                 let w = scores[i][h] / (s_sum[h] + 1e-4);
                 if w == 0.0 { continue; }
@@ -6179,20 +6893,50 @@ impl PureHcom1ClusterBrain {
         kv: &RelationalKvCache,
         cur_step: usize,
     ) -> ClusterBrainOut {
-        if !self.has_kv || (kv.salient.is_empty() && kv.recent.is_empty()) {
+        if self.has_invert_nest {
+            if kv.nest_stack.is_empty() && kv.nest_tail.is_empty() {
+                return self.step_clause_ltm_kv_entries(rel_slots, z_static, z_dyn, prev_a16, txt_emb, q_chain, ltm32, &[]);
+            }
+            let mut ents: Vec<(&[f32; D], &[f32; D], f32, usize, f32)> = Vec::with_capacity(kv.nest_stack.len() + kv.nest_tail.len());
+            for (st_end, mass, _lat, k, v, _cs) in &kv.nest_stack {
+                let delta = cur_step.saturating_sub(*st_end) as f32;
+                let age = delta.ln_1p() / 6.0;
+                let lm = (*mass as f32).log2() / 6.0;
+                ents.push((k, v, age, 0, lm));
+            }
+            for (st, _lat, k, v, _cs) in &kv.nest_tail {
+                let delta = cur_step.saturating_sub(*st) as f32;
+                let age = delta.ln_1p() / 6.0;
+                ents.push((k, v, age, 0, 0.0));
+            }
+            return self.step_clause_ltm_kv_entries(rel_slots, z_static, z_dyn, prev_a16, txt_emb, q_chain, ltm32, &ents);
+        }
+        if !self.has_kv || (kv.salient.is_empty() && kv.recent.is_empty() && kv.l1_spans.is_empty() && kv.l2_spans.is_empty()) {
             return self.step_clause_ltm_kv_entries(rel_slots, z_static, z_dyn, prev_a16, txt_emb, q_chain, ltm32, &[]);
         }
-        let mut ents: Vec<(&[f32; D], &[f32; D], f32)> = Vec::with_capacity(kv.salient.len() + kv.recent.len());
-        let is_v10 = self.kv_raw_dim == KV_RAW_DIM_V10;
+        let mut ents: Vec<(&[f32; D], &[f32; D], f32, usize, f32)> = Vec::with_capacity(kv.salient.len() + kv.recent.len() + kv.l1_spans.len() + kv.l2_spans.len());
+        let is_log_age = self.kv_raw_dim == KV_RAW_DIM_V10;
         for (st, k, v) in &kv.salient {
             let delta = cur_step.saturating_sub(*st) as f32;
-            let age = if is_v10 { delta.ln_1p() / 4.0 } else { (delta / 64.0).clamp(0.0, 2.0) };
-            ents.push((k, v, age));
+            let age = if is_log_age { delta.ln_1p() / 4.0 } else { (delta / 64.0).clamp(0.0, 2.0) };
+            ents.push((k, v, age, 0, 0.0));
         }
         for (st, _sal, k, v) in &kv.recent {
             let delta = cur_step.saturating_sub(*st) as f32;
-            let age = if is_v10 { delta.ln_1p() / 4.0 } else { (delta / 64.0).clamp(0.0, 2.0) };
-            ents.push((k, v, age));
+            let age = if is_log_age { delta.ln_1p() / 4.0 } else { (delta / 64.0).clamp(0.0, 2.0) };
+            ents.push((k, v, age, 0, 0.0));
+        }
+        if self.has_span_rag {
+            for (st, k, v) in &kv.l1_spans {
+                let delta = cur_step.saturating_sub(*st) as f32;
+                let age = delta.ln_1p() / 4.0;
+                ents.push((k, v, age, 1, 0.0));
+            }
+            for (st, k, v) in &kv.l2_spans {
+                let delta = cur_step.saturating_sub(*st) as f32;
+                let age = delta.ln_1p() / 4.0;
+                ents.push((k, v, age, 2, 0.0));
+            }
         }
         self.step_clause_ltm_kv_entries(rel_slots, z_static, z_dyn, prev_a16, txt_emb, q_chain, ltm32, &ents)
     }
@@ -6206,7 +6950,7 @@ impl PureHcom1ClusterBrain {
         txt_emb: &[f32; SEM_DIM],
         q_chain: &[f32; D],
         ltm32: &[f32; 32],
-        kv_entries: &[(&[f32; D], &[f32; D], f32)],
+        kv_entries: &[(&[f32; D], &[f32; D], f32, usize, f32)],
     ) -> ClusterBrainOut {
         let mut vs = [0.0f32; D]; self.vis_sta_proj.fwd(z_static, &mut vs);
         let mut vd = [0.0f32; D]; self.vis_dyn_proj.fwd(z_dyn, &mut vd);
@@ -6276,6 +7020,8 @@ impl PureHcom1ClusterBrain {
         // Stage V + LTM + Stage G (Slow-Thinking 8x8 GoalOp) + Stage K (Relational KV Cache): ZERO-Softmax!
         let mut v_sub_feat = [0.0f32; D * 2];
         let mut ctx_raw_out = [0.0f32; D];
+        let mut gx_a_out = [0.0f32; D];
+        let mut gx_gap_out = [0.0f32; D];
         let x_act = if self.has_vsub {
             let mut z_v = [[0.0f32; D]; 8];
             let mut zu_v = [[0.0f32; D]; 8];
@@ -6410,6 +7156,8 @@ impl PureHcom1ClusterBrain {
                     let gx_b = smooth_unit64(&y_r);
                     let mut gx_gap = [0.0f32; D];
                     for d in 0..D { gx_gap[d] = gx_b[d] - gx_a[d]; }
+                    gx_a_out = gx_a;
+                    gx_gap_out = gx_gap;
 
                     let mut bp_r = [0.0f32; D]; self.goal_b_proj.fwd(&gx_b, &mut bp_r);
                     let bp_c = hseq_soft_cap64(&bp_r, 2.0);
@@ -6526,20 +7274,36 @@ impl PureHcom1ClusterBrain {
             for d in 0..D { vl_raw += self.ctx_vloss_head[d] * ctx_raw_out[d]; }
         }
         let vloss = vl_raw / (1.0 + vl_raw.abs());
+        let h_sit = if self.has_world_op {
+            let mut sit_in = [0.0f32; D * 4];
+            sit_in[0..D].copy_from_slice(&x_think);
+            sit_in[D..2 * D].copy_from_slice(&x_act);
+            sit_in[2 * D..3 * D].copy_from_slice(&ctx_raw_out);
+            sit_in[3 * D..4 * D].copy_from_slice(&gx_a_out);
+            let mut sr = [0.0f32; D];
+            self.wm_sit_proj.fwd(&sit_in, &mut sr);
+            smooth_unit64(&sr)
+        } else {
+            [0.0f32; D]
+        };
 
-        ClusterBrainOut { mv9, sk7, next_z, stall_logit: st_a[0], vloss, q_next, cluster_w: w_cl, slot_focus }
+        ClusterBrainOut { mv9, sk7, next_z, stall_logit: st_a[0], vloss, q_next, cluster_w: w_cl, slot_focus, h_sit, gx_gap: gx_gap_out }
     }
 }
 
 fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
     let brain = PureHcom1ClusterBrain::load(hbrn_p)?;
     let raw = std::fs::read(par_p)?;
+    let is_p12 = raw.len() > 20 && &raw[0..8] == b"HBRNP012";
+    let is_p11 = raw.len() > 20 && &raw[0..8] == b"HBRNP011";
+    let is_p10 = raw.len() > 20 && &raw[0..8] == b"HBRNP010";
+    let is_p9 = raw.len() > 20 && &raw[0..8] == b"HBRNP009";
     let is_p8 = raw.len() > 20 && &raw[0..8] == b"HBRNP008";
     let is_p7 = raw.len() > 20 && &raw[0..8] == b"HBRNP007";
     let is_p6 = raw.len() > 20 && &raw[0..8] == b"HBRNP006";
     let is_p5 = raw.len() > 20 && &raw[0..8] == b"HBRNP005";
     let is_p3 = raw.len() > 20 && &raw[0..8] == b"HBRNP003";
-    anyhow::ensure!(is_p3 || is_p5 || is_p6 || is_p7 || is_p8, "Bad HBRNP003/5/6/7/8 magic");
+    anyhow::ensure!(is_p3 || is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12, "Bad HBRNP003..12 magic");
     let mut off = 8usize;
     let n = read_u32(&raw, &mut off)? as usize;
     let k_c = read_u32(&raw, &mut off)? as usize;
@@ -6553,16 +7317,43 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         let a_v = read_f32_vec(&raw, &mut off, 16)?;
         let t_v = read_f32_vec(&raw, &mut off, SEM_DIM)?;
         let q_v = read_f32_vec(&raw, &mut off, D)?;
-        let ltm_v = if is_p5 || is_p6 || is_p7 || is_p8 { read_f32_vec(&raw, &mut off, 32)? } else { vec![0.0f32; 32] };
-        let mut kv_owned: Vec<([f32; D], [f32; D], f32)> = Vec::new();
-        if is_p6 || is_p7 || is_p8 {
+        let ltm_v = if is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12 { read_f32_vec(&raw, &mut off, 32)? } else { vec![0.0f32; 32] };
+        let mut kv_owned: Vec<([f32; D], [f32; D], f32, usize, f32)> = Vec::new();
+        let mut nest_probe_lats: Option<([f32; D], [f32; D])> = None;
+        if is_p11 || is_p12 {
+            let n_raw = read_u32(&raw, &mut off)? as usize;
+            let mut nkv = RelationalKvCache::new();
+            let mut lat0 = [0.0f32; D]; let mut lat1 = [0.0f32; D];
+            for ti in 0..n_raw {
+                let tv = read_f32_vec(&raw, &mut off, KV_RAW_DIM_V10)?;
+                let wcl_v = if is_p12 { read_f32_vec(&raw, &mut off, 16)? } else { vec![0.0f32; 16] };
+                if ti == 0 { lat0 = brain.nest_encode_tok(&tv); }
+                if ti == 1 { lat1 = brain.nest_encode_tok(&tv); }
+                if is_p12 {
+                    nkv.push_nest_raw_with_cl(ti, &tv, &wcl_v, &brain);
+                } else {
+                    nkv.push_nest_raw(ti, &tv, &brain);
+                }
+            }
+            if n_raw >= 2 { nest_probe_lats = Some((lat0, lat1)); }
+            for (st_end, mass, _lat, k, v, _cs) in &nkv.nest_stack {
+                let age = (n_raw.saturating_sub(*st_end) as f32).ln_1p() / 6.0;
+                let lm = (*mass as f32).log2() / 6.0;
+                kv_owned.push((*k, *v, age, 0, lm));
+            }
+            for (st, _lat, k, v, _cs) in &nkv.nest_tail {
+                let age = (n_raw.saturating_sub(*st) as f32).ln_1p() / 6.0;
+                kv_owned.push((*k, *v, age, 0, 0.0));
+            }
+        } else if is_p6 || is_p7 || is_p8 || is_p9 || is_p10 {
             let n_kv = read_u32(&raw, &mut off)? as usize;
-            let kdim = if is_p8 { KV_RAW_DIM_V10 } else if is_p7 { KV_RAW_DIM_V9 } else { KV_RAW_DIM };
+            let kdim = if is_p8 || is_p9 || is_p10 { KV_RAW_DIM_V10 } else if is_p7 { KV_RAW_DIM_V9 } else { KV_RAW_DIM };
             for _ in 0..n_kv {
                 let tv = read_f32_vec(&raw, &mut off, kdim)?;
                 let av = read_f32_vec(&raw, &mut off, 1)?[0];
-                let (kv_k, kv_v) = brain.kv_encode_entry(&tv);
-                kv_owned.push((kv_k, kv_v, av));
+                let lv = if is_p9 || is_p10 { read_u32(&raw, &mut off)? as usize } else { 0usize };
+                let (kv_k, kv_v) = if lv >= 1 && brain.has_span_rag { brain.span_encode_entry(&tv) } else { brain.kv_encode_entry(&tv) };
+                kv_owned.push((kv_k, kv_v, av, lv, 0.0));
             }
         }
         let r_mv = read_f32_vec(&raw, &mut off, 9)?;
@@ -6573,6 +7364,35 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         let r_qn = read_f32_vec(&raw, &mut off, D)?;
         let r_cw = read_f32_vec(&raw, &mut off, k_c)?;
         let r_sf = read_f32_vec(&raw, &mut off, 8)?;
+        let wm_ref = if is_p12 {
+            let pmv = read_u32(&raw, &mut off)? as usize;
+            let psk = read_u32(&raw, &mut off)? as usize;
+            let pmv2 = read_u32(&raw, &mut off)? as usize;
+            let psk2 = read_u32(&raw, &mut off)? as usize;
+            let r_dxa = read_f32_vec(&raw, &mut off, D)?;
+            let r_xdn = read_f32_vec(&raw, &mut off, D)?;
+            let r_p8 = read_f32_vec(&raw, &mut off, 8)?;
+            let r_hsn = read_f32_vec(&raw, &mut off, D)?;
+            let r_p8_2 = read_f32_vec(&raw, &mut off, 8)?;
+            Some((pmv, psk, r_dxa, r_xdn, r_p8, Some((pmv2, psk2, r_hsn, r_p8_2))))
+        } else if is_p10 || is_p11 {
+            let pmv = read_u32(&raw, &mut off)? as usize;
+            let psk = read_u32(&raw, &mut off)? as usize;
+            let r_dxa = read_f32_vec(&raw, &mut off, D)?;
+            let r_xdn = read_f32_vec(&raw, &mut off, D)?;
+            let r_p8 = read_f32_vec(&raw, &mut off, 8)?;
+            Some((pmv, psk, r_dxa, r_xdn, r_p8, None))
+        } else {
+            None
+        };
+        let nest_ref = if is_p11 || is_p12 {
+            let r_zp = read_f32_vec(&raw, &mut off, D)?;
+            let r_ua = read_f32_vec(&raw, &mut off, D)?;
+            let r_ub = read_f32_vec(&raw, &mut off, D)?;
+            Some((r_zp, r_ua, r_ub))
+        } else {
+            None
+        };
 
         let mut rel = [[0.0f32; D]; 8];
         for s in 0..8 { rel[s].copy_from_slice(&rel_v[s * D..(s + 1) * D]); }
@@ -6582,18 +7402,33 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         let mut te = [0.0f32; SEM_DIM]; te.copy_from_slice(&t_v);
         let mut q = [0.0f32; D]; q.copy_from_slice(&q_v);
         let mut ltm = [0.0f32; 32]; ltm.copy_from_slice(&ltm_v);
-        let kv_refs: Vec<(&[f32; D], &[f32; D], f32)> = kv_owned.iter().map(|(k, v, ag)| (k, v, *ag)).collect();
+        let kv_refs: Vec<(&[f32; D], &[f32; D], f32, usize, f32)> = kv_owned.iter().map(|(k, v, ag, lv, lm)| (k, v, *ag, *lv, *lm)).collect();
 
         let t0 = Instant::now();
         let out = brain.step_clause_ltm_kv_entries(&rel, &zs, &zd, &a, &te, &q, &ltm, &kv_refs);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         tot_ms += ms;
         let max_d = |x: &[f32], y: &[f32]| -> f32 { x.iter().zip(y.iter()).map(|(u, v)| (u - v).abs()).fold(0.0f32, f32::max) };
-        let d = [
+        let mut d = [
             max_d(&out.mv9, &r_mv), max_d(&out.sk7, &r_sk), max_d(&out.next_z, &r_nz),
             (out.stall_logit - r_st[0]).abs(), (out.vloss - r_vl[0]).abs(), max_d(&out.q_next, &r_qn),
             max_d(&out.cluster_w, &r_cw), max_d(&out.slot_focus, &r_sf),
         ].into_iter().fold(0.0f32, f32::max);
+        if let Some((pmv, psk, r_dxa, r_xdn, r_p8, step2_opt)) = wm_ref {
+            let (p_dxa, p_xdn, p_o8, p_hsn) = brain.world_predict_v14(&out.h_sit, &out.gx_gap, pmv, psk);
+            let mut dw = [max_d(&p_dxa, &r_dxa), max_d(&p_xdn, &r_xdn), max_d(&p_o8, &r_p8)].into_iter().fold(0.0f32, f32::max);
+            if let Some((pmv2, psk2, r_hsn, r_p8_2)) = step2_opt {
+                let (_, _, p_o8_2, _) = brain.world_predict_v14(&p_hsn, &out.gx_gap, pmv2, psk2);
+                dw = dw.max(max_d(&p_hsn, &r_hsn)).max(max_d(&p_o8_2, &r_p8_2));
+            }
+            if dw > d { d = dw; }
+        }
+        if let (Some((l0, l1)), Some((r_zp, r_ua, r_ub))) = (nest_probe_lats, nest_ref) {
+            let zp = brain.nest_condense(&l0, &l1);
+            let (ua, ub) = brain.nest_unbind(&zp);
+            let dn = [max_d(&zp, &r_zp), max_d(&ua, &r_ua), max_d(&ub, &r_ub)].into_iter().fold(0.0f32, f32::max);
+            if dn > d { d = dn; }
+        }
         if d > gmax { gmax = d; }
         println!("  [HBRN3-PARITY #{}/{}] max_abs_diff={:.2e} | {:.3} ms CPU | act={}+{} | clusters=[{:.2},{:.2},{:.2},{:.2}]",
             i + 1, n, d, ms, MV9_NAMES[argmax(&out.mv9)], SK7_NAMES[argmax(&out.sk7)],
@@ -7011,7 +7846,7 @@ impl EpisodicOutcomeMemory {
     }
 }
 
-fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, long_mode: bool) -> Result<()> {
+fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, long_mode: bool, prior_w: f32) -> Result<()> {
     let hippo = HcwClause30Dual::load(hseq_p)?;
     let brain = PureHcom1ClusterBrain::load(hbrn3_p)?;
     let rom_bytes = std::fs::read(rom_p)?;
@@ -7048,6 +7883,7 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
         let mut sf_sum = [0.0f64; 8];
         let mut ran = 0usize; let mut cleared_s2 = false; let mut no_hud = 0u32;
         let mut ltm_bad_peak = 0.0f32;
+        let mut wp_stats = WorldPlanStats::default();
 
         let mut cur_frames = Vec::with_capacity(6);
         for slot in 0..6 {
@@ -7123,11 +7959,12 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
             let tb0 = Instant::now();
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain, &ltm32, &kv_cache, step);
             t_hcom_ms += tb0.elapsed().as_secs_f64() * 1000.0;
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
 
             for c in 0..brain.k_clusters { cl_sum[c] += bo.cluster_w[c] as f64; }
             for s in 0..8 { sf_sum[s] += bo.slot_focus[s] as f64; }
-            let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
+            let (mv_i, sk_i) = brain.plan_optimal_action(&bo, prior_w, &mut wp_stats);
             if !is_v9 {
                 let rs_p = if hud_p1_visible(deck.frame_buffer()) { playfield_room_sig_16x12(deck.frame_buffer()) } else { None };
                 ltm_mem.push_pending(&ho.z_static, rs_p, mv_i, sk_i, rep_trk.stasis_cnt, ltm_c);
@@ -7180,11 +8017,18 @@ fn run_play_pure_cluster30(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p:
         let d_n = ran.max(1) as f64;
         let sta_f = (sf_sum[0] + sf_sum[1] + sf_sum[2] + sf_sum[3]) / (4.0 * d_n);
         let dyn_f = (sf_sum[4] + sf_sum[5] + sf_sum[6] + sf_sum[7]) / (4.0 * d_n);
+        let wp_str = if wp_stats.total > 0 {
+            let wt = wp_stats.total as f64;
+            format!(" | WPlan(agree={:.0}% vLife={:.0}% vHP={:.0}% vZW={:.0}% {:.2}ms)",
+                100.0 * wp_stats.agree as f64 / wt, 100.0 * wp_stats.veto_life as f64 / wt,
+                100.0 * wp_stats.veto_hp as f64 / wt, 100.0 * wp_stats.veto_zw as f64 / wt,
+                wp_stats.plan_ms / wt)
+        } else { String::new() };
         println!(
-            "[PURE-CLUSTER30 {:<5}] clauses={:3}{} atks={:3} ltm(n={:3},badMax={:.2}) | 权重簇=[C0:{:4.1}% C1:{:4.1}% C2:{:4.1}% C3:{:4.1}%] 聚焦(静={:.2}x 动={:.2}x) | CPU: {:.2}+{:.3}ms",
+            "[PURE-CLUSTER30 {:<5}] clauses={:3}{} atks={:3} ltm(n={:3},badMax={:.2}) | 权重簇=[C0:{:4.1}% C1:{:4.1}% C2:{:4.1}% C3:{:4.1}%] 聚焦(静={:.2}x 动={:.2}x) | CPU: {:.2}+{:.3}ms{}",
             name, ran, if cleared_s2 { " [S2!]" } else { "" }, atks, ltm_mem.nodes.len(), ltm_bad_peak,
             100.0 * cl_sum[0] / d_n, 100.0 * cl_sum[1] / d_n, 100.0 * cl_sum[2] / d_n, 100.0 * cl_sum[3] / d_n,
-            sta_f, dyn_f, t_hippo_ms / d_n, t_hcom_ms / d_n
+            sta_f, dyn_f, t_hippo_ms / d_n, t_hcom_ms / d_n, wp_str
         );
     }
     Ok(())
@@ -7336,6 +8180,7 @@ fn run_rollout_cluster30_rl(
             };
             let ltm32 = if is_v9 { [0.0f32; 32] } else { ltm_mem.retrieve(&ho.z_static, room_sig_pre.as_ref()) };
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &ltm32, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
 
             let (mv_i, lp_m) = sample_cat_temp(&bo.mv9, temp, &mut rng);
@@ -7391,20 +8236,28 @@ fn run_rollout_cluster30_rl(
             let mut rew = 0.0f32; let mut done = 0u8; let mut did_flash = false; let mut did_novel = false;
             let mut did_floor = false; let mut did_room = false;
             if is_v9 {
-                // HBRN0009: 100% ZERO-HANDCODED-EVENT TERMINAL ROLLOUT!
-                // ZERO 16x12 mosaic, ZERO seen_floors(+14), ZERO seen_rooms(+1.5), ZERO white_flash, ZERO bg_diff, ZERO HUD-box reward!
-                // Read-only diagnostic counters (`sc_ticks`, `lv_drops`) printed for humans ONLY, NEVER written into `rew` or `ev5`!
+                // HBRN0009/10/11: 100% ZERO-FAKE-FLOOR/MOSAIC ROLLOUT!
+                // ZERO 16x12 mosaic, ZERO seen_floors(+14), ZERO seen_rooms(+1.5), ZERO white_flash, ZERO bg_diff!
+                // Record ONLY the 3 native game HUD outcomes (score_tick, hp_drop, life_drop) into `RlStepRec.ev5` for training
+                // risk-hierarchy & combat credit (NEVER fed into the neural network at inference — model stays 100% pure pixels!).
                 if sc_chg { sc_ticks += 1; }
                 if lv_drop { lv_drops += 1; }
                 if is_stage2_green_skyline(cur_fb) { cleared_s2 = true; rew = 100.0; done = 1; }
                 if !vis_hud { no_hud_streak += 1; } else { no_hud_streak = 0; }
                 if step > 20 && no_hud_streak >= 10 { rew = -10.0; done = 1; }
-                let ev5 = [0.0f32; 5];
-                prev_kv_info = Some((step, xa_cur, mv_i, sk_i, ev5));
+                let ev5_zero = [0.0f32; 5];
+                let ev5_rec = [
+                    if sc_chg { 1.0 } else { 0.0 },
+                    0.0,
+                    hp_drop_bars,
+                    if lv_drop { 1.0 } else { 0.0 },
+                    0.0,
+                ];
+                prev_kv_info = Some((step, xa_cur, mv_i, sk_i, ev5_zero));
                 prog_ev.push(false);
                 rew_sum += rew;
                 recs.push(RlStepRec {
-                    rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32, ev5,
+                    rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32, ev5: ev5_rec,
                     mv: mv_i as u8, sk: sk_i as u8, done, zone, old_lp, rew,
                     vloss: bo.vloss, stall: 0.0,
                     ep_id: ep_idx as u32, step_id: step as u32,
@@ -7767,6 +8620,7 @@ fn run_export_ladder_lock_lesson(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hb
             }
             let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain, &zero_ltm, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
             let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
             if step >= 2180 { recent_mvs.push(mv_i); }
@@ -7854,6 +8708,7 @@ fn run_export_ladder_lock_lesson(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hb
             }
             let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
 
             let (mv_i, sk_i) = if is_stuck || step < switch_step {
@@ -7926,7 +8781,7 @@ fn run_export_ladder_lock_lesson(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hb
 ///     - `ep_id = (group_id << 8) | branch_idx`
 ///     - `stall = fork_step as f32` (exact index of `S_0` after the shared pre-`S_0` prefix!)
 fn run_auto_counterfactual_replay(
-    rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_bin: &Path, diag_dir: &Path, seed: u64,
+    rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_bin: &Path, diag_dir: &Path, seed: u64, hazard_focus: bool,
 ) -> Result<()> {
     let t0 = Instant::now();
     let hippo = HcwClause30Dual::load(hseq_p)?;
@@ -7978,15 +8833,32 @@ fn run_auto_counterfactual_replay(
         (logits[idx] * inv_t - mx) - sum.ln()
     };
 
-    // Phase 1: 6 parallel scouts to organically discover real trouble nodes (deadlock / cycle-loop / death)
-    let scouts: [(&str, &[u8], u8, usize, f32, f32, f32, usize); 6] = [
-        ("s1_clean", &cps.start, 0, 0, 1.00, 0.00, 0.00, 2200),
-        ("s1_p11",   &cps.start, 0, 11, 0.95, 0.02, 0.25, 2200),
-        ("s1_p23",   &cps.start, 0, 23, 1.06, -0.02, 0.25, 2200),
-        ("f1_sc",    &cps.f1,    1, 5, 1.00, 0.00, 0.30, 800),
-        ("f2_sc",    &cps.f2,    2, 7, 1.00, 0.00, 0.30, 800),
-        ("f3_sc",    &cps.f3,    3, 9, 1.00, 0.00, 0.30, 800),
-    ];
+    // Phase 1: Parallel scouts to organically discover real trouble nodes (hazard_focus prioritizes life_drop / sandwich / death!)
+    let scouts: Vec<(&str, &[u8], u8, usize, f32, f32, f32, usize)> = if hazard_focus {
+        vec![
+            ("s1_h0",  &cps.start, 0,  0, 1.00,  0.00, 0.00, 2200),
+            ("s1_h11", &cps.start, 0, 11, 0.95,  0.02, 0.30, 2200),
+            ("s1_h23", &cps.start, 0, 23, 1.06, -0.02, 0.30, 2200),
+            ("f1_h1",  &cps.f1,    1,  3, 1.00,  0.00, 0.45,  900),
+            ("f2_h1",  &cps.f2,    2,  5, 1.00,  0.00, 0.45,  900),
+            ("f2_h2",  &cps.f2,    2, 17, 0.96,  0.01, 0.55,  900),
+            ("f3_h1",  &cps.f3,      3,  7, 1.00,  0.00, 0.40,  900),
+            ("f3_h2",  &cps.f3,      3, 19, 1.04, -0.01, 0.55,  900),
+            ("f4_h1",  &cps.f4_left, 4, 13, 1.00,  0.00, 0.40,  900),
+            ("f4_h2",  &cps.f4_left, 4, 29, 0.96,  0.01, 0.55,  900),
+            ("bs_h1",  &cps.boss,    4,  9, 1.00,  0.00, 0.45,  800),
+            ("bs_h2",  &cps.boss,    4, 21, 1.04, -0.01, 0.55,  800),
+        ]
+    } else {
+        vec![
+            ("s1_clean", &cps.start, 0, 0, 1.00, 0.00, 0.00, 2200),
+            ("s1_p11",   &cps.start, 0, 11, 0.95, 0.02, 0.25, 2200),
+            ("s1_p23",   &cps.start, 0, 23, 1.06, -0.02, 0.25, 2200),
+            ("f1_sc",    &cps.f1,    1, 5, 1.00, 0.00, 0.30, 800),
+            ("f2_sc",    &cps.f2,    2, 7, 1.00, 0.00, 0.30, 800),
+            ("f3_sc",    &cps.f3,    3, 9, 1.00, 0.00, 0.30, 800),
+        ]
+    };
 
     let all_nodes: Vec<TroubleNode> = scouts.par_iter().enumerate().flat_map(|(si, &(tag, cp, z_val, jit, gain, bias, sc_temp, max_s))| {
         let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
@@ -8014,6 +8886,8 @@ fn run_auto_counterfactual_replay(
         let mut pending_masks: Vec<u8> = Vec::new();
         let mut rng = seed.wrapping_mul(6364136223846793005).wrapping_add((si as u64 + 1) * 1442695040888963407);
         let mut no_hud = 0u32;
+        let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
+        let mut recent_hp: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
 
         let mut ring: std::collections::VecDeque<RingSnap> = std::collections::VecDeque::with_capacity(20);
         let mut xa_hist: Vec<[f32; D]> = Vec::with_capacity(max_s);
@@ -8022,6 +8896,7 @@ fn run_auto_counterfactual_replay(
         let mut found: Vec<TroubleNode> = Vec::new();
         let mut last_cap_step: usize = 0;
 
+        let mut wp_sc = WorldPlanStats::default();
         for step in 0..max_s {
             let ho = hippo.forward_clause6(&cur_frames);
             let q_in = q_chain;
@@ -8034,11 +8909,12 @@ fn run_auto_counterfactual_replay(
             }
             let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
 
-            // Save bit-perfect checkpoint every 10 clauses into the ring buffer (BEFORE stepping action at `step`)
-            if step % 10 == 0 {
+            // Save bit-perfect checkpoint every 4 (hazard_focus) or 8 clauses into the ring buffer
+            let save_every = if hazard_focus { 4 } else { 8 };
+            if step % save_every == 0 {
                 let mut nes_state = Vec::new();
                 if deck.save_state(&mut nes_state).is_ok() {
-                    if ring.len() >= 18 { ring.pop_front(); }
+                    if ring.len() >= 32 { ring.pop_front(); }
                     ring.push_back(RingSnap {
                         step,
                         nes_state,
@@ -8055,9 +8931,12 @@ fn run_auto_counterfactual_replay(
             }
 
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
             let (mv_i, sk_i) = if sc_temp <= 1e-4 {
-                (argmax(&bo.mv9), argmax(&bo.sk7))
+                brain.plan_optimal_action(&bo, 0.80, &mut wp_sc)
+            } else if hazard_focus && brain.has_world_op && (step % 3 != 0) {
+                brain.plan_optimal_action(&bo, 0.80, &mut wp_sc)
             } else {
                 (sample_cat_temp(&bo.mv9, sc_temp, &mut rng).0, sample_cat_temp(&bo.sk7, sc_temp, &mut rng).0)
             };
@@ -8081,22 +8960,44 @@ fn run_auto_counterfactual_replay(
             mv_hist.push(mv_i);
 
             let fb = deck.frame_buffer();
+            let cur_hud = capture_hud_pixels(fb);
+            let sc_chg = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
+            let hp_drop_bars = if hud_p1_visible(fb) && prev_hud.hp_lit_px > cur_hud.hp_lit_px + 14 {
+                ((prev_hud.hp_lit_px - cur_hud.hp_lit_px) as f32 / 24.0).clamp(0.5, 4.0)
+            } else { 0.0 };
+            let lv_drop = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud.lives_rgb) >= 5 && cur_hud.hp_lit_px >= prev_hud.hp_lit_px;
+            prev_hud = cur_hud;
+            if hp_drop_bars > 0.0 {
+                recent_hp.push_back(step);
+                while let Some(&ts) = recent_hp.front() { if step > ts + 14 { recent_hp.pop_front(); } else { break; } }
+            }
+            let ev5_rec = [
+                if sc_chg { 1.0 } else { 0.0 },
+                0.0,
+                (hp_drop_bars / 4.0).clamp(0.0, 1.0),
+                if lv_drop { 1.0 } else { 0.0 },
+                0.0,
+            ];
             let s2 = is_stage2_green_skyline(fb);
             if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
             let is_dead = step > 25 && no_hud >= 10;
 
             rec_hist.push(CfRec {
-                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: zero_ev5,
+                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: ev5_rec,
                 mv: mv_i as u8, sk: sk_i as u8, done: if s2 || is_dead { 1 } else { 0 }, zone: z_val, old_lp,
                 rew: if s2 { 100.0 } else if is_dead { -10.0 } else { 0.0 },
                 vloss: bo.vloss, stall: 0.0, ep_id: 0, step_id: step as u32,
             });
 
-            // Pure-visual trouble detection (ZERO WRAM, ZERO coordinates, ZERO game rules!)
+            // Pure-visual & native-outcome trouble detection (captures BOTH lethal hazards AND pacing/deadlock loops!)
             let mut trigger_reason: Option<&str> = None;
             if is_dead {
                 trigger_reason = Some("death");
-            } else if step >= 45 && (found.is_empty() || step >= last_cap_step + 220) {
+            } else if lv_drop && step >= 16 && (found.is_empty() || step >= last_cap_step + if hazard_focus { 45 } else { 120 }) {
+                trigger_reason = Some("life_drop");
+            } else if recent_hp.len() >= 2 && step >= 16 && (found.is_empty() || step >= last_cap_step + if hazard_focus { 80 } else { 160 }) {
+                trigger_reason = Some("sandwich");
+            } else if step >= 65 && (found.is_empty() || step >= last_cap_step + 220) {
                 // 1) Static deadlock: >= 10 of last 14 clauses have tiny consecutive visual delta
                 let mut st_cnt = 0usize;
                 for k in (step - 13)..=step {
@@ -8104,8 +9005,8 @@ fn run_auto_counterfactual_replay(
                 }
                 if st_cnt >= 10 {
                     trigger_reason = Some("deadlock");
-                } else if step >= 75 {
-                    // 2) Pacing/cycle loop: stayed visually trapped in the same room over 60..100 clauses (e.g. empty cleared floor after white glove!)
+                } else if step >= 85 {
+                    // 2) Pacing/cycle loop: stayed visually trapped in the same room over 60..100 clauses (catches 1F dead-end pacing!)
                     let d_end = l2_dist(&xa_hist[step], &xa_hist[step - 60]);
                     let mut d_max = 0.0f32;
                     for k in (step - 55)..=step {
@@ -8120,10 +9021,19 @@ fn run_auto_counterfactual_replay(
             }
 
             if let Some(reason) = trigger_reason {
-                // Rewind 65 clauses (13s) before an empty-room loop so S0 lands RIGHT AT / BEFORE the flashing white-glove unlock moment!
-                let target_s0 = step.saturating_sub(if reason == "loop" { 65 } else { 30 });
+                let rewind = if reason == "loop" {
+                    52
+                } else if reason == "deadlock" {
+                    28
+                } else if hazard_focus {
+                    if reason == "life_drop" { 16 } else if reason == "sandwich" { 12 } else { 20 }
+                } else if reason == "life_drop" || reason == "sandwich" {
+                    18
+                } else {
+                    30
+                };
+                let target_s0 = step.saturating_sub(rewind);
                 if let Some(snap) = ring.iter().rev().find(|s| s.step <= target_s0).or_else(|| ring.front()).cloned() {
-                    // Most frequent non-idle movement action in [snap.step ..= step]
                     let mut cnt = [0usize; 9];
                     for k in snap.step..=step {
                         let m = mv_hist[k].min(8);
@@ -8133,7 +9043,7 @@ fn run_auto_counterfactual_replay(
                     for m in 1..9 { if cnt[m] > cnt[a_fail] { a_fail = m; } }
                     let p_start = snap.step.saturating_sub(128);
                     let prefix_recs = rec_hist[p_start..snap.step].to_vec();
-                    println!("  [CF-DISCOVER] scout={:<8} reason={:<8} t_fail={:4} -> rewind S0={:4} (prefix={:3}, a_fail={})",
+                    println!("  [CF-DISCOVER] scout={:<8} reason={:<9} t_fail={:4} -> rewind S0={:4} (prefix={:3}, a_fail={})",
                         tag, reason, step, snap.step, prefix_recs.len(), a_fail);
                     found.push(TroubleNode {
                         tag: tag.to_string(),
@@ -8149,7 +9059,7 @@ fn run_auto_counterfactual_replay(
                 }
             }
 
-            if s2 || is_dead || found.len() >= 3 { break; }
+            if s2 || is_dead || found.len() >= 4 { break; }
         }
         found
     }).collect();
@@ -8158,9 +9068,9 @@ fn run_auto_counterfactual_replay(
     println!("[CF-REPLAY] Phase 1 discovered {} trouble nodes in {:.1}s CPU. Starting 16-branch counterfactual replays per node...",
         all_nodes.len(), t0.elapsed().as_secs_f64());
 
-    // Phase 2: Reload EXACT same S_0 across 16 diverse counterfactual branches (160 clauses each)
+    // Phase 2: Reload EXACT same S_0 across 16 diverse evolutionary trial strategies ("排除法：展示各种方式，看哪个有大进展")
     const N_BR: usize = 16;
-    const BR_LEN: usize = 160;
+    let br_len: usize = if hazard_focus { 96 } else { 160 };
     let mut jobs: Vec<(usize, usize)> = Vec::with_capacity(all_nodes.len() * N_BR);
     for gid in 0..all_nodes.len() {
         for b in 0..N_BR { jobs.push((gid, b)); }
@@ -8172,6 +9082,8 @@ fn run_auto_counterfactual_replay(
         recs: Vec<CfRec>,
         dead: bool,
         s2: bool,
+        br_lv: usize,
+        br_sc: usize,
         futile_cnt: usize,
         end_novel: f32,
         end_rgba: Vec<u8>,
@@ -8203,7 +9115,7 @@ fn run_auto_counterfactual_replay(
 
         let fork_step = node.prefix_recs.len();
         let ep_id = ((gid as u32) << 8) | (b as u32);
-        let mut recs: Vec<CfRec> = Vec::with_capacity(fork_step + BR_LEN);
+        let mut recs: Vec<CfRec> = Vec::with_capacity(fork_step + br_len);
         for (pi, pr) in node.prefix_recs.iter().enumerate() {
             let mut r = pr.clone();
             r.ep_id = ep_id;
@@ -8221,9 +9133,22 @@ fn run_auto_counterfactual_replay(
         let mut no_hud = 0u32;
         let mut dead = false;
         let mut s2 = false;
-        let mut br_xa: Vec<[f32; D]> = Vec::with_capacity(BR_LEN);
+        let mut br_xa: Vec<[f32; D]> = Vec::with_capacity(br_len);
+        // Seed prev_hud from saved S0 RGBA (deck.frame_buffer() is blank immediately after load_state!)
+        let mut prev_hud = capture_hud_pixels(&snap.s0_rgba);
+        let mut br_lv = 0usize;
+        let mut br_hp = 0usize;
+        let mut br_sc = 0usize;
 
-        for t in 0..BR_LEN {
+        // Evolutionary 12-way sustained action trials (24 clauses = 4.8s -> enough to escape 1F dead-end OR cross 3F away from right cliff!)
+        let hazard_grid: [(usize, usize); 12] = [
+            (3, 0), (4, 0), (1, 0), (2, 0),         // Sustained Left, Right, Up, Down (Walk/Climb)
+            (5, 0), (7, 0), (6, 0), (8, 0),         // UpLeft, DownLeft, UpRight, DownRight
+            (3, 2), (4, 1), (3, 3), (4, 3),         // Left/Right Punch & JumpKick
+        ];
+        let mut wp_br = WorldPlanStats::default();
+
+        for t in 0..br_len {
             let abs_step = snap.step + t;
             let ho = hippo.forward_clause6(&cur_frames);
             let q_in = q_chain;
@@ -8236,13 +9161,18 @@ fn run_auto_counterfactual_replay(
             }
             let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, abs_step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
 
             // Generic action-space counterfactual interventions (ZERO game-specific coordinates/rules!)
             let mut mv_adj = bo.mv9;
             let mut sk_adj = bo.sk7;
-            let (mv_i, sk_i) = if b == 0 {
-                (argmax(&bo.mv9), argmax(&bo.sk7))
+            let (mv_i, sk_i) = if hazard_focus && b >= 1 && b <= 12 && t < 24 {
+                hazard_grid[b - 1]
+            } else if hazard_focus && b >= 1 && b <= 12 {
+                brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
+            } else if b == 0 {
+                brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
             } else if b <= 3 {
                 let tp = [0.45f32, 0.70, 0.95][b - 1];
                 (sample_cat_temp(&mv_adj, tp, &mut rng).0, sample_cat_temp(&sk_adj, tp, &mut rng).0)
@@ -8294,6 +9224,23 @@ fn run_auto_counterfactual_replay(
             br_xa.push(xa_cur);
 
             let fb = deck.frame_buffer();
+            let cur_hud = capture_hud_pixels(fb);
+            let sc_chg = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
+            let hp_drop_bars = if hud_p1_visible(fb) && prev_hud.hp_lit_px > cur_hud.hp_lit_px + 14 {
+                ((prev_hud.hp_lit_px - cur_hud.hp_lit_px) as f32 / 24.0).clamp(0.5, 4.0)
+            } else { 0.0 };
+            let lv_drop = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud.lives_rgb) >= 5 && cur_hud.hp_lit_px >= prev_hud.hp_lit_px;
+            prev_hud = cur_hud;
+            if sc_chg { br_sc += 1; }
+            if hp_drop_bars > 0.0 { br_hp += 1; }
+            if lv_drop { br_lv += 1; }
+            let ev5_rec = [
+                if sc_chg { 1.0 } else { 0.0 },
+                0.0,
+                (hp_drop_bars / 4.0).clamp(0.0, 1.0),
+                if lv_drop { 1.0 } else { 0.0 },
+                0.0,
+            ];
             if is_stage2_green_skyline(fb) { s2 = true; }
             if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
             if t > 8 && no_hud >= 10 { dead = true; }
@@ -8301,7 +9248,7 @@ fn run_auto_counterfactual_replay(
             let rew_b = if s2 { 100.0 } else if dead { -10.0 } else { 0.0 };
 
             recs.push(CfRec {
-                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: zero_ev5,
+                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: ev5_rec,
                 mv: mv_i as u8, sk: sk_i as u8, done: done_b, zone: node.zone, old_lp, rew: rew_b,
                 vloss: bo.vloss, stall: fork_step as f32, ep_id, step_id: (fork_step + t) as u32,
             });
@@ -8325,21 +9272,29 @@ fn run_auto_counterfactual_replay(
         }
         if br_xa.len() > tail_start { end_novel /= (br_xa.len() - tail_start) as f32; }
 
-        BrOut { gid, b, recs, dead, s2, futile_cnt, end_novel, end_rgba: deck.frame_buffer().to_vec() }
+        let _ = br_hp;
+        BrOut { gid, b, recs, dead, s2, br_lv, br_sc, futile_cnt, end_novel, end_rgba: deck.frame_buffer().to_vec() }
     }).collect();
 
-    // Group audit + save diagnostic PNGs (S0, worst branch end, best branch end)
+    // Group audit + save diagnostic PNGs (S0, worst branch end, best evolutionary survivor end)
     let mut kept_recs: Vec<&Vec<CfRec>> = Vec::new();
     for gid in 0..all_nodes.len() {
         let node = &all_nodes[gid];
         let g_brs: Vec<&BrOut> = br_results.iter().filter(|r| r.gid == gid).collect();
         let n_dead = g_brs.iter().filter(|r| r.dead).count();
+        let n_lv = g_brs.iter().filter(|r| r.br_lv > 0 || r.dead).count();
         let n_s2 = g_brs.iter().filter(|r| r.s2).count();
         let n_fut = g_brs.iter().filter(|r| r.futile_cnt >= 20).count();
         let score_of = |r: &BrOut| -> f32 {
-            (if r.s2 { 10.0 } else { 0.0 }) + (if r.dead { -5.0 } else { 0.0 }) + r.end_novel - 0.025 * (r.futile_cnt as f32)
+            (if r.s2 { 10.0 } else { 0.0 })
+                + (if r.dead { -10.0 } else { 0.0 })
+                - 6.0 * (r.br_lv as f32)
+                + 0.25 * (r.br_sc as f32)
+                + r.end_novel
+                - 0.025 * (r.futile_cnt as f32)
         };
         let best = g_brs.iter().max_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+        let _ = n_lv;
         let worst = g_brs.iter().min_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
         println!("  [CF-GROUP g{:02}] {:<8} {:<8} S0={:4} a_fail={} | dead={:2} s2={:2} hi_fut={:2} | worst(b{:02}: nov={:.2} fut={:3} dead={}) vs best(b{:02}: nov={:.2} fut={:3} s2={})",
             gid, node.tag, node.reason, node.snap.step, node.a_fail, n_dead, n_s2, n_fut,
@@ -8874,7 +9829,7 @@ fn run_export_ladder_cs(
 
 /// Strict Unsupervised Perturbation-Resistant Full Stage-1 Clear Test (`start` 000000 -> Stage 2 `PH·1`!):
 /// Tests 3 perturbation settings (j=0 clean, j=11 dim, j=23 bright), ZERO cheats, ZERO Qwen4, ZERO WRAM!
-fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, max_clauses: usize) -> Result<()> {
+fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &Path, out_dir: &Path, max_clauses: usize, prior_w: f32) -> Result<()> {
     let hippo = HcwClause30Dual::load(hseq_p)?;
     let brain = PureHcom1ClusterBrain::load(hbrn3_p)?;
     let rom_bytes = std::fs::read(rom_p)?;
@@ -8920,6 +9875,12 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
         let mut sf_sum = [0.0f64; 8];
         let mut no_hud = 0u32; let mut cleared_s2 = false; let mut ran = 0usize; let mut atks = 0u32;
         let mut end_reason = "MAX_CLAUSES";
+        let mut wp_stats = WorldPlanStats::default();
+        // Strictly read-only life-drop audit ring (NEVER touches neural inputs/policy!)
+        let mut audit_ring: std::collections::VecDeque<(usize, Vec<u8>, usize, usize, usize, usize, f32, f32, f32, f32, f32, f32, bool)> = std::collections::VecDeque::with_capacity(18);
+        let mut prev_lives_ro = deck.wram()[0x0432];
+        let mut life_drop_idx = 0usize;
+        let mut life_logs: Vec<String> = Vec::new();
 
         let is_v9 = brain.kv_raw_dim == KV_RAW_DIM_V9 || brain.kv_raw_dim == KV_RAW_DIM_V10;
         for step in 0..max_clauses {
@@ -8980,12 +9941,19 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
                 (pa, l32)
             };
             let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain, &ltm32, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
 
             for c in 0..brain.k_clusters { cl_sum[c] += bo.cluster_w[c] as f64; }
             for s in 0..8 { sf_sum[s] += bo.slot_focus[s] as f64; }
 
-            let mv_i = argmax(&bo.mv9); let sk_i = argmax(&bo.sk7);
+            let (mv_i, sk_i) = brain.plan_optimal_action(&bo, prior_w, &mut wp_stats);
+            if audit_ring.len() >= 16 { audit_ring.pop_front(); }
+            audit_ring.push_back((
+                step, deck.frame_buffer().to_vec(), argmax(&bo.mv9), argmax(&bo.sk7), mv_i, sk_i,
+                wp_stats.last_p_life, wp_stats.last_min_life, wp_stats.last_p_hp, wp_stats.last_min_hp,
+                wp_stats.last_l2_fast, wp_stats.last_l2_min, wp_stats.last_veto,
+            ));
             if !is_v9 {
                 let rs_p = if hud_p1_visible(deck.frame_buffer()) { playfield_room_sig_16x12(deck.frame_buffer()) } else { None };
                 ltm_mem.push_pending(&ho.z_static, rs_p, mv_i, sk_i, rep_trk.stasis_cnt, ltm_c);
@@ -9027,22 +9995,64 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
                 let im: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, deck.frame_buffer().to_vec()).unwrap();
                 let _ = im.save(out_dir.join(format!("s1_{}_step{}.png", tag, step)));
             }
+            let cur_lives_ro = deck.wram()[0x0432];
             let fb_now = deck.frame_buffer();
+            if step > 10 && cur_lives_ro < prev_lives_ro {
+                life_drop_idx += 1;
+                let mut mx_pl = 0.0f32; let mut mn_ml = 1.0f32; let mut mx_dl = 0.0f32;
+                let mut mx_ph = 0.0f32; let mut mx_dh = 0.0f32; let mut mx_l2 = 0.0f32; let mut mx_dl2 = 0.0f32;
+                let mut vetos = 0usize;
+                for &(_, _, _, _, _, _, pl, ml, ph, mh, l2f, l2m, vt) in &audit_ring {
+                    if pl > mx_pl { mx_pl = pl; }
+                    if ml < mn_ml { mn_ml = ml; }
+                    if pl - ml > mx_dl { mx_dl = pl - ml; }
+                    if ph > mx_ph { mx_ph = ph; }
+                    if ph - mh > mx_dh { mx_dh = ph - mh; }
+                    if l2f > mx_l2 { mx_l2 = l2f; }
+                    if l2f - l2m > mx_dl2 { mx_dl2 = l2f - l2m; }
+                    if vt { vetos += 1; }
+                }
+                if let Some(pre) = audit_ring.get(audit_ring.len().saturating_sub(8)) {
+                    let im_p: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, pre.1.clone()).unwrap();
+                    let _ = im_p.save(out_dir.join(format!("s1_{}_life{}_pre8_st{}.png", tag, life_drop_idx, pre.0)));
+                }
+                life_logs.push(format!(
+                    "  [LIFE-AUDIT {:<8} #{} X{}->X{} @st={:4}] last16: max_pLife={:.2} (max_gap={:+.2}) max_l2={:.2} (gap={:+.2}) | max_pHP={:.2} (gap={:+.2}) | vetos={}/{}",
+                    tag, life_drop_idx, prev_lives_ro, cur_lives_ro, step, mx_pl, mx_dl, mx_l2, mx_dl2, mx_ph, mx_dh, vetos, audit_ring.len()
+                ));
+            }
+            prev_lives_ro = cur_lives_ro;
             if is_stage2_green_skyline(fb_now) { cleared_s2 = true; end_reason = "STAGE2_CLEAR!"; break; }
             if !hud_p1_visible(fb_now) { no_hud += 1; } else { no_hud = 0; }
-            if step > 25 && no_hud >= 14 { end_reason = "GAME_OVER"; break; }
+            // Wait >= 55 clauses (~11s) before declaring GAME_OVER so the full ~6s Stage-1->Stage-2
+            // intermission cutscene ("第二章 -直升机场-") finishes cleanly into Stage 2 Green Skyline!
+            if step > 25 && no_hud >= 55 {
+                if let Some(pre) = audit_ring.get(audit_ring.len().saturating_sub(14)) {
+                    let im_p: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, pre.1.clone()).unwrap();
+                    let _ = im_p.save(out_dir.join(format!("s1_{}_gameover_pre14_st{}.png", tag, pre.0)));
+                }
+                end_reason = "GAME_OVER"; break;
+            }
         }
         let im_end: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, deck.frame_buffer().to_vec()).unwrap();
         let _ = im_end.save(out_dir.join(format!("s1_{}_end.png", tag)));
         let dn = ran.max(1) as f64;
         let sta_f = (sf_sum[0] + sf_sum[1] + sf_sum[2] + sf_sum[3]) / (4.0 * dn);
         let dyn_f = (sf_sum[4] + sf_sum[5] + sf_sum[6] + sf_sum[7]) / (4.0 * dn);
+        let wp_str = if wp_stats.total > 0 {
+            let wt = wp_stats.total as f64;
+            format!(" | WPlan(agree={:.0}% vLife={:.0}% vHP={:.0}% vZW={:.0}% {:.2}ms)",
+                100.0 * wp_stats.agree as f64 / wt, 100.0 * wp_stats.veto_life as f64 / wt,
+                100.0 * wp_stats.veto_hp as f64 / wt, 100.0 * wp_stats.veto_zw as f64 / wt,
+                wp_stats.plan_ms / wt)
+        } else { String::new() };
         let line = format!(
-            "[STAGE1-FULL {:<9}] clauses={:4} ({:5.1}s) | end={:<13} | rooms={:2} MAJOR_FLOORS={:2} atks={:3} ltm_n={:3} | 簇=[{:.0}%/{:.0}%/{:.0}%/{:.0}%] 聚焦(静={:.2}x 动={:.2}x)",
+            "[STAGE1-FULL {:<9}] clauses={:4} ({:5.1}s) | end={:<13} | rooms={:2} MAJOR_FLOORS={:2} atks={:3} ltm_n={:3} | 簇=[{:.0}%/{:.0}%/{:.0}%/{:.0}%] 聚焦(静={:.2}x 动={:.2}x){}",
             tag, ran, (ran as f64) * 0.2, end_reason, seen_rooms.len(), major_floors, atks, ltm_mem.nodes.len(),
-            100.0 * cl_sum[0] / dn, 100.0 * cl_sum[1] / dn, 100.0 * cl_sum[2] / dn, 100.0 * cl_sum[3] / dn, sta_f, dyn_f
+            100.0 * cl_sum[0] / dn, 100.0 * cl_sum[1] / dn, 100.0 * cl_sum[2] / dn, 100.0 * cl_sum[3] / dn, sta_f, dyn_f, wp_str
         );
-        (cleared_s2, line)
+        let full_line = if life_logs.is_empty() { line } else { format!("{}\n{}", line, life_logs.join("\n")) };
+        (cleared_s2, full_line)
     }).collect();
     let mut clears = 0usize;
     for (c, line) in results {

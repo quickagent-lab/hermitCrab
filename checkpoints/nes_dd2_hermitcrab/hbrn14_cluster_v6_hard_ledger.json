@@ -1,0 +1,28 @@
+{
+  "unsolved_hard_problems": [
+    {
+      "gid": 34,
+      "reason": "16/16_all_lethal_unsolved",
+      "lv_rate": 1.0,
+      "zw_rate": 0.0
+    },
+    {
+      "gid": 35,
+      "reason": "16/16_all_lethal_unsolved",
+      "lv_rate": 1.0,
+      "zw_rate": 0.0
+    },
+    {
+      "gid": 40,
+      "reason": "16/16_all_lethal_unsolved",
+      "lv_rate": 1.0,
+      "zw_rate": 0.0
+    },
+    {
+      "gid": 138,
+      "reason": "16/16_all_lethal_unsolved",
+      "lv_rate": 1.0,
+      "zw_rate": 0.0
+    }
+  ]
+}
