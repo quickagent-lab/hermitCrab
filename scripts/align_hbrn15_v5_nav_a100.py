@@ -313,12 +313,12 @@ def main():
             best_ci = u_c.argmax(dim=1)
             p_best = p_c[torch.arange(B, device=device), best_ci]
             p_best2 = p_c2[torch.arange(B, device=device), best_ci]
+            # Surgical high-confidence lethal-only override (avoids false-alarm drift on safe 1F/2F walks!)
             deadly_v = (
-                ((p_fast[:, 0] >= 0.24) & (p_fast[:, 0] > p_best[:, 0] + 0.16))
-                | ((p_fast[:, 0] >= 0.13) & (p_fast[:, 0] > (p_best[:, 0] + 0.015) * 2.0) & (p_fast[:, 0] > p_best[:, 0] + 0.075))
-                | ((p_fast2[:, 0] >= 0.30) & (p_fast2[:, 0] > p_best2[:, 0] + 0.16))
+                ((p_fast[:, 0] >= 0.34) & (p_fast[:, 0] > p_best[:, 0] + 0.20))
+                | ((p_fast2[:, 0] >= 0.40) & (p_fast2[:, 0] > p_best2[:, 0] + 0.20))
             )
-            hurt_v = (p_fast[:, 3] >= 0.48) & (p_fast[:, 3] > p_best[:, 3] + 0.16)
+            hurt_v = (p_fast[:, 3] >= 0.58) & (p_fast[:, 3] > p_best[:, 3] + 0.22)
             veto_m = deadly_v | hurt_v
             opt_mv[st:ed] = torch.where(veto_m, cand_mv[best_ci], mv_f).cpu()
             opt_sk[st:ed] = torch.where(veto_m, cand_sk[best_ci], sk_f).cpu()

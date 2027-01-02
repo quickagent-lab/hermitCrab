@@ -669,11 +669,10 @@ def extract_hbrn15_features(
                 y8_buf[gi, 0] = 1.0 if has_lv_fut else 0.0
                 m8_buf[gi, 0] = 1.0 if (has_ev5 or end_is_go) else 0.0
 
-                # Head 1 (`term`): Game Over (>=0.50) + decoupled upstream Bad-Common-Factor risk [0.15..0.48] up to 48 clauses ahead!
-                # Gives Same-S0 CF-Rank (`min_d=0.15`) & 2-step planner long-horizon avoidance WITHOUT inflating pLife vetoes!
+                # Head 1 (`term`): Game Over (>=0.50) + subtle upstream Bad-Common-Factor risk [0.15..0.22] up to 48 clauses ahead!
                 go_risk = math.exp(-float((L - 1) - loc) / 18.0) if end_is_go else 0.0
                 lv_dt = next_lv_dt[loc]
-                up_risk = (0.48 * math.exp(-float(lv_dt) / 22.0)) if (lv_dt >= 0 and lv_dt <= 48) else 0.0
+                up_risk = (0.22 * math.exp(-float(lv_dt) / 24.0)) if (lv_dt >= 0 and lv_dt <= 48) else 0.0
                 y8_buf[gi, 1] = max(go_risk, up_risk)
                 m8_buf[gi, 1] = 1.0
 
@@ -772,6 +771,8 @@ def main():
     ap.add_argument("--wm-epochs", type=int, default=25)
     ap.add_argument("--eval-every", type=int, default=2)
     ap.add_argument("--dir-cons-w", type=float, default=0.50)
+    ap.add_argument("--cf-w", type=float, default=2.0)
+    ap.add_argument("--life-margin", type=float, default=0.32)
     ap.add_argument("--compile-fast", action="store_true")
     ap.add_argument("--batch-size", type=int, default=512)
     ap.add_argument("--lr", type=float, default=3.5e-4)
@@ -856,7 +857,8 @@ def main():
         mk = tr_ds["m8"][:, k] > 0.5
         if mk.any():
             p_rate = float(tr_ds["y8"][mk, k].mean().clamp(0.01, 0.99))
-            pos_w[k] = min(12.0, math.sqrt((1.0 - p_rate) / p_rate))
+            cap_k = 4.5 if k == 0 else 12.0  # Cap life pos_w at 4.5 to prevent state-guilt inflation on escape actions!
+            pos_w[k] = min(cap_k, math.sqrt((1.0 - p_rate) / p_rate))
     print("  [TRAIN POS-BALANCE WEIGHTS]", " ".join(f"{OUT_NAMES[k][:4]}={pos_w[k].item():.2f}" for k in range(8)), flush=True)
 
     tr_gpu = {k: tr_ds[k].to(device) for k in ("sit_in", "gap", "a16", "dxa", "xdn", "y8", "m8", "vnext", "sit_next", "a16_next", "y8_next", "m8_next", "v2")}
@@ -871,7 +873,7 @@ def main():
 
     opt = torch.optim.AdamW(wm_params, lr=args.lr, weight_decay=1e-3)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.wm_epochs), eta_min=args.lr * 0.05)
-    cf_margins = torch.tensor([0.30, 0.24, 0.24, 0.26, 0.22, 0.20, 0.22, 0.24], device=device)
+    cf_margins = torch.tensor([args.life_margin, 0.24, 0.24, 0.26, 0.22, 0.20, 0.22, 0.24], device=device)
 
     best_val = -1e9; best_sd = None
     va_all_idx = torch.arange(va_ds["sit_in"].size(0), dtype=torch.long)
@@ -911,6 +913,7 @@ def main():
             w_bal = torch.where(y8 >= 0.5, pos_w.unsqueeze(0), torch.ones_like(y8))
             is_atk = a16[:, 10:16].sum(dim=-1) > 0.5
             wh = w_bal.clone()
+            wh[:, 0] = wh[:, 0] * 0.65  # Attenuate 14-clause state-guilt BCE on `life` so Same-S0 action contrast drives cliff causality!
             wh[:, 4] = torch.where(is_atk & (y8[:, 4] < 0.5), torch.full_like(wh[:, 4], 3.5), wh[:, 4])
             l_out = ((-(y8 * torch.log(p_c) + (1.0 - y8) * torch.log(1.0 - p_c)) + 0.5 * (p8 - y8).square()) * wh * m8).sum() / (m8.sum() + 1e-4)
 
@@ -929,43 +932,49 @@ def main():
                 l_r2 = torch.tensor(0.0, device=device)
 
             if active_heads:
-                per_h = max(32, 512 // len(active_heads))
-                ci = torch.cat([head_buckets[k][torch.randint(0, head_buckets[k].numel(), (per_h,), device=device)] for k in active_heads], dim=0)
+                # Pure Action-Causal Contrast: 2x sample share on `life` (hk==0) so Same-S0 (L dies vs R lives) strictly dominates state guilt!
+                ci_parts = []
+                for k in active_heads:
+                    nk = max(64, 1024 // len(active_heads)) if k == 0 else max(32, 512 // len(active_heads))
+                    ci_parts.append(head_buckets[k][torch.randint(0, head_buckets[k].numel(), (nk,), device=device)])
+                ci = torch.cat(ci_parts, dim=0)
                 ia = tr_pi_g[ci]; ib = tr_pj_g[ci]; hk = tr_pk_g[ci]
                 (_, _, p8a, _, _), _ = wm_forward_v14_from_sitin(brain, cf_gpu["sit_in"][ia], cf_gpu["gap"][ia], cf_gpu["a16"][ia])
                 (_, _, p8b, _, _), _ = wm_forward_v14_from_sitin(brain, cf_gpu["sit_in"][ib], cf_gpu["gap"][ib], cf_gpu["a16"][ib])
                 va = p8a.gather(1, hk.unsqueeze(1)).squeeze(1)
                 vb = p8b.gather(1, hk.unsqueeze(1)).squeeze(1)
                 marg = cf_margins[hk]
-                hw = torch.where((hk <= 1) | (hk == 3), torch.full_like(marg, 2.5), torch.ones_like(marg))
+                hw = torch.where(hk == 0, torch.full_like(marg, 3.2), torch.where((hk == 1) | (hk == 3), torch.full_like(marg, 2.2), torch.ones_like(marg)))
                 l_cf = (hw * F.relu(marg - (va - vb)).square()).mean() * 4.5
-            else:
-                l_cf = torch.tensor(0.0, device=device)
-
-            # Calibrated Directional Physical Consistency Loss (prevents OOD cliff hallucinations without inflating pLife!)
-            if args.dir_cons_w > 0.0:
-                lv_pos = (y8[:, 0] > 0.5) & (m8[:, 0] > 0.5)
-                mv_id = a16[:, :9].argmax(dim=-1)
-                horiz_pos = lv_pos & ((mv_id == 3) | (mv_id == 4) | (mv_id >= 5))
-                if horiz_pos.sum().item() >= 8:
-                    hi = torch.where(horiz_pos)[0]
-                    is_left = (mv_id[hi] == 3) | (mv_id[hi] == 5) | (mv_id[hi] == 7)
-                    left_opts = torch.tensor([3, 5, 7], device=device)
-                    right_opts = torch.tensor([4, 6, 8], device=device)
-                    r_m = torch.randint(0, 3, (hi.numel(),), device=device)
-                    alt_mv = torch.where(is_left, left_opts[r_m], right_opts[r_m])
-                    alt_sk = torch.randint(0, 6, (hi.numel(),), device=device)
-                    a16_alt = torch.zeros((hi.numel(), 16), device=device)
-                    a16_alt.scatter_(1, alt_mv.unsqueeze(1), 1.0)
-                    a16_alt.scatter_(1, (9 + alt_sk).unsqueeze(1), 1.0)
-                    (_, _, p8_alt, _, _), _ = wm_forward_v14_from_sitin(brain, si[hi], gp[hi], a16_alt)
-                    l_dir = F.relu(0.75 * p8[hi, 0].detach().clamp(min=0.40) - p8_alt[:, 0]).square().mean() * 3.0
+                # Pure-Causal Directional Consistency: apply ONLY on CF-PROVEN losing actions (`ia` where `hk==0`)!
+                # Ties {L, UL, DL} together ONLY when L is proven causally fatal at S_0, NEVER inflating safe escape R!
+                if args.dir_cons_w > 0.0:
+                    lv_cf = (hk == 0)
+                    mv_a = cf_gpu["a16"][ia, :9].argmax(dim=-1)
+                    horiz_cf = lv_cf & ((mv_a == 3) | (mv_a == 4) | (mv_a >= 5))
+                    if horiz_cf.sum().item() >= 8:
+                        hi = torch.where(horiz_cf)[0]
+                        ia_h = ia[hi]
+                        is_left = (mv_a[hi] == 3) | (mv_a[hi] == 5) | (mv_a[hi] == 7)
+                        left_opts = torch.tensor([3, 5, 7], device=device)
+                        right_opts = torch.tensor([4, 6, 8], device=device)
+                        r_m = torch.randint(0, 3, (hi.numel(),), device=device)
+                        alt_mv = torch.where(is_left, left_opts[r_m], right_opts[r_m])
+                        alt_sk = torch.randint(0, 6, (hi.numel(),), device=device)
+                        a16_alt = torch.zeros((hi.numel(), 16), device=device)
+                        a16_alt.scatter_(1, alt_mv.unsqueeze(1), 1.0)
+                        a16_alt.scatter_(1, (9 + alt_sk).unsqueeze(1), 1.0)
+                        (_, _, p8_alt, _, _), _ = wm_forward_v14_from_sitin(brain, cf_gpu["sit_in"][ia_h], cf_gpu["gap"][ia_h], a16_alt)
+                        l_dir = F.relu(0.75 * p8a[hi, 0].detach().clamp(min=0.40) - p8_alt[:, 0]).square().mean() * 3.0
+                    else:
+                        l_dir = torch.tensor(0.0, device=device)
                 else:
                     l_dir = torch.tensor(0.0, device=device)
             else:
+                l_cf = torch.tensor(0.0, device=device)
                 l_dir = torch.tensor(0.0, device=device)
 
-            loss = 1.5 * l_phys + 1.0 * l_sens + 1.0 * l_out + 1.5 * l_cf + 0.85 * l_r2 + args.dir_cons_w * l_dir
+            loss = 1.5 * l_phys + 1.0 * l_sens + 1.0 * l_out + args.cf_w * l_cf + 0.85 * l_r2 + args.dir_cons_w * l_dir
             opt.zero_grad(set_to_none=True); loss.backward()
             torch.nn.utils.clip_grad_norm_(wm_params, 1.5); opt.step()
             sum_phys += float(l_phys); sum_sens += float(l_sens); sum_out += float(l_out); sum_cf += float(l_cf); sum_r2 += float(l_r2)

@@ -6784,9 +6784,12 @@ impl PureHcom1ClusterBrain {
         // Scale-Invariant Survival-First Reasoning Utility (100% pure WorldOp predictions, ZERO hardcoded calibration!):
         // Life-loss strictly dominates HP-loss & progress (掉崖失命 >> 被打掉血 >> 寻路进展), preventing vHP
         // from ever steering Billy off a cliff to dodge a punch!
-        let safe_life_floor = min_life + 0.028;
-        let safe_go_floor = min_go + 0.07;
-        let life_denom = (min_life + 0.035).max(0.035);
+        // HBRN0015 (`has_factor_nest`) has sharper low-end `min_life` (~0.02), so its denominator uses +0.14;
+        // HBRN0014 preserves exact literal legacy expression (bit-for-bit identical codegen).
+        let is_v15 = self.has_factor_nest;
+        let safe_life_floor = if is_v15 { min_life + 0.07 } else { min_life + 0.028 };
+        let safe_go_floor = if is_v15 { min_go + 0.10 } else { min_go + 0.07 };
+        let life_denom = if is_v15 { (min_life + 0.14).max(0.14) } else { (min_life + 0.035).max(0.035) };
         let eff_prior = prior_w;
 
         let score_cand = |mv: usize, sk: usize, p: &[f32; 8]| -> f32 {
@@ -6795,7 +6798,12 @@ impl PureHcom1ClusterBrain {
             let ex_life = (p[0] - safe_life_floor).max(0.0);
             let rel_life = ex_life / life_denom;
             let ex_go = (p[1] - safe_go_floor).max(0.0);
-            -20.0 * ex_life - 6.0 * rel_life.min(4.0) - 10.0 * ex_go
+            let base = if is_v15 {
+                -12.0 * ex_life - 2.5 * rel_life.min(4.0) - 8.0 * ex_go
+            } else {
+                -20.0 * ex_life - 6.0 * rel_life.min(4.0) - 10.0 * ex_go
+            };
+            base
                 - 4.5 * p[0]    // life_drop (strictly highest danger!)
                 - 2.4 * p[1]    // term_urg (T_GO proximity)
                 - 1.8 * p[3]    // multi_hit (sandwiched)
@@ -6852,13 +6860,17 @@ impl PureHcom1ClusterBrain {
                 if mv == mv_fast && sk == sk_fast { fast_l2_min = l2m; }
                 s2_vals.push((idx, l2m, l2c, g2m, p2x));
             }
-            let l2_floor = min_all_l2 + 0.028;
-            let l2_denom = (min_all_l2 + 0.035).max(0.035);
+            let l2_floor = if is_v15 { min_all_l2 + 0.07 } else { min_all_l2 + 0.028 };
+            let l2_denom = if is_v15 { (min_all_l2 + 0.14).max(0.14) } else { (min_all_l2 + 0.035).max(0.035) };
             for (idx, l2m, l2c, g2m, p2x) in s2_vals {
                 let (mv, sk, p, _, u1) = scored[idx];
                 let ex_l2 = (l2m - l2_floor).max(0.0);
                 let rel_l2 = ex_l2 / l2_denom;
-                let u_tot = u1 - 12.0 * ex_l2 - 3.5 * rel_l2.min(4.0) - 1.8 * l2m - 1.0 * l2c - 1.0 * g2m + 0.5 * p2x;
+                let u_tot = if is_v15 {
+                    u1 - 8.0 * ex_l2 - 1.8 * rel_l2.min(4.0) - 1.8 * l2m - 1.0 * l2c - 1.0 * g2m + 0.5 * p2x
+                } else {
+                    u1 - 12.0 * ex_l2 - 3.5 * rel_l2.min(4.0) - 1.8 * l2m - 1.0 * l2c - 1.0 * g2m + 0.5 * p2x
+                };
                 if mv == mv_fast && sk == sk_fast { u_fast = u_tot; }
                 if u_tot > best_u {
                     best_u = u_tot; best_mv = mv; best_sk = sk; best_p = p;
@@ -6875,11 +6887,21 @@ impl PureHcom1ClusterBrain {
         // Pure WorldOp Scale-Invariant Relative-Risk Surgical Veto Gate:
         // Lets fluent Action Hippocampus drive safe play, and vetoes IMMEDIATELY whenever a_fast shows either
         // high absolute lethal risk OR a sharp relative risk spike (>= 2.0x safe floor + meaningful gap)!
-        let fast_deadly_1 = (p_fast[0] >= 0.24 && p_fast[0] > min_life + 0.16)
-            || (p_fast[0] >= 0.13 && p_fast[0] > (min_life + 0.015) * 2.0 && p_fast[0] > min_life + 0.075);
-        let fast_deadly_2 = self.has_world_dh
-            && ((fast_l2_min >= 0.30 && fast_l2_min > min_all_l2 + 0.16)
-                || (fast_l2_min >= 0.15 && fast_l2_min > (min_all_l2 + 0.015) * 2.0 && fast_l2_min > min_all_l2 + 0.075));
+        let (fast_deadly_1, fast_deadly_2) = if is_v15 {
+            let d1 = (p_fast[0] >= 0.26 && p_fast[0] > min_life + 0.16)
+                || (p_fast[0] >= 0.22 && p_fast[0] > (min_life + 0.02) * 2.2 && p_fast[0] > min_life + 0.13);
+            let d2 = self.has_world_dh
+                && ((fast_l2_min >= 0.32 && fast_l2_min > min_all_l2 + 0.16)
+                    || (fast_l2_min >= 0.26 && fast_l2_min > (min_all_l2 + 0.02) * 2.2 && fast_l2_min > min_all_l2 + 0.13));
+            (d1, d2)
+        } else {
+            let d1 = (p_fast[0] >= 0.24 && p_fast[0] > min_life + 0.16)
+                || (p_fast[0] >= 0.13 && p_fast[0] > (min_life + 0.015) * 2.0 && p_fast[0] > min_life + 0.075);
+            let d2 = self.has_world_dh
+                && ((fast_l2_min >= 0.30 && fast_l2_min > min_all_l2 + 0.16)
+                    || (fast_l2_min >= 0.15 && fast_l2_min > (min_all_l2 + 0.015) * 2.0 && fast_l2_min > min_all_l2 + 0.075));
+            (d1, d2)
+        };
         let fast_deadly = fast_deadly_1
             || (p_fast[1] >= 0.44 && p_fast[1] > min_go + 0.14)
             || fast_deadly_2;
@@ -9025,20 +9047,22 @@ fn run_auto_counterfactual_replay(
     // Phase 1: Parallel scouts to organically discover real trouble nodes (hazard_focus prioritizes life_drop / sandwich / death!)
     let scouts: Vec<(&str, &[u8], u8, usize, f32, f32, f32, usize)> = if hazard_focus {
         vec![
-            ("s1_h0",  &cps.start, 0,  0, 1.00,  0.00, 0.00, 2200),
-            ("s1_h11", &cps.start, 0, 11, 0.95,  0.02, 0.30, 2200),
-            ("s1_h23", &cps.start, 0, 23, 1.06, -0.02, 0.30, 2200),
-            ("f1_h1",  &cps.f1,    1,  3, 1.00,  0.00, 0.45,  900),
-            ("f2_h1",  &cps.f2,    2,  5, 1.00,  0.00, 0.45,  900),
-            ("f2_h2",  &cps.f2,    2, 17, 0.96,  0.01, 0.55,  900),
-            ("f3_h0",  &cps.f3,      3,  0, 1.00,  0.00, 0.00,  900),
-            ("f3_h1",  &cps.f3,      3,  7, 1.00,  0.00, 0.40,  900),
-            ("f3_h2",  &cps.f3,      3, 19, 1.04, -0.01, 0.55,  900),
-            ("f4_h1",  &cps.f4_left, 4,  0, 1.00,  0.00, 0.35,  900),
-            ("f4_h2",  &cps.f4_left, 4, 13, 0.96,  0.01, 0.50,  900),
-            ("f4_h3",  &cps.f4_left, 4, 29, 1.04, -0.01, 0.55,  900),
-            ("bs_h1",  &cps.boss,    4,  9, 1.00,  0.00, 0.45,  800),
-            ("bs_h2",  &cps.boss,    4, 21, 1.04, -0.01, 0.55,  800),
+            ("s1_h0",   &cps.start,   0,  0, 1.00,  0.00, 0.00, 4200),
+            ("s1_h11",  &cps.start,   0, 11, 0.94,  0.02, 0.00, 4200),
+            ("s1_h23",  &cps.start,   0, 23, 1.06, -0.02, 0.00, 4200),
+            ("lad1_h0", &cps.lad1,    1,  0, 1.00,  0.00, 0.00,  600),
+            ("f1_h1",   &cps.f1,      1,  3, 1.00,  0.00, 0.40,  900),
+            ("f2_h1",   &cps.f2,      2,  5, 1.00,  0.00, 0.40,  900),
+            ("f2_h2",   &cps.f2,      2, 17, 0.96,  0.01, 0.50,  900),
+            ("f3_h0",   &cps.f3,      3,  0, 1.00,  0.00, 0.00,  900),
+            ("f3_h1",   &cps.f3,      3,  7, 1.00,  0.00, 0.40,  900),
+            ("f3_h2",   &cps.f3,      3, 19, 1.04, -0.01, 0.50,  900),
+            ("f4_h0",   &cps.f4_left, 4,  0, 1.00,  0.00, 0.00,  900),
+            ("f4_h2",   &cps.f4_left, 4, 13, 0.96,  0.01, 0.45,  900),
+            ("f4_h3",   &cps.f4_left, 4, 29, 1.04, -0.01, 0.50,  900),
+            ("bs_h0",   &cps.boss,    4,  0, 1.00,  0.00, 0.00,  800),
+            ("bs_h1",   &cps.boss,    4,  9, 1.00,  0.00, 0.40,  800),
+            ("bs_h2",   &cps.boss,    4, 21, 1.04, -0.01, 0.50,  800),
         ]
     } else {
         vec![
@@ -9125,9 +9149,9 @@ fn run_auto_counterfactual_replay(
             kv_cache.set_cluster_w(&bo.cluster_w);
             q_chain = bo.q_next;
             let (mv_i, sk_i) = if sc_temp <= 1e-4 {
-                brain.plan_optimal_action(&bo, 0.80, &mut wp_sc)
+                brain.plan_optimal_action(&bo, 0.65, &mut wp_sc)
             } else if hazard_focus && brain.has_world_op && (step % 3 != 0) {
-                brain.plan_optimal_action(&bo, 0.80, &mut wp_sc)
+                brain.plan_optimal_action(&bo, 0.65, &mut wp_sc)
             } else {
                 (sample_cat_temp(&bo.mv9, sc_temp, &mut rng).0, sample_cat_temp(&bo.sk7, sc_temp, &mut rng).0)
             };
@@ -9274,7 +9298,7 @@ fn run_auto_counterfactual_replay(
                 }
             }
 
-            if s2 || is_dead || found.len() >= 4 { break; }
+            if s2 || is_dead || found.len() >= if max_s >= 3000 { 6 } else { 4 } { break; }
         }
         found
     }).collect();
@@ -9400,9 +9424,9 @@ fn run_auto_counterfactual_replay(
                 let (mv_i, sk_i) = if hazard_focus && b >= 1 && b <= 12 && t < 24 {
                     hazard_grid[b - 1]
                 } else if hazard_focus && b >= 1 && b <= 12 {
-                    brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
+                    brain.plan_optimal_action(&bo, 0.65, &mut wp_br)
                 } else if b == 0 {
-                    brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
+                    brain.plan_optimal_action(&bo, 0.65, &mut wp_br)
                 } else if b <= 3 {
                     let tp = [0.45f32, 0.70, 0.95][b - 1];
                     (sample_cat_temp(&mv_adj, tp, &mut rng).0, sample_cat_temp(&sk_adj, tp, &mut rng).0)
