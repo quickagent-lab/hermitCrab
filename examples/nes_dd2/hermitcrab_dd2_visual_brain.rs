@@ -5887,8 +5887,9 @@ struct PureHcom1ClusterBrain {
     wm_dh: HseqLin,               // HBRN0014: 128 -> 64 next-situation transition for 2-step lookahead!
     // Stage N: HBRN0013/0014 Recursive Self-Stacking Invertible Nested Condensation (ZERO hardcoded 3-tier L0/L1/L2!)
     has_invert_nest: bool,
-    has_sub_unbind: bool,         // HBRN0014: `35 - 30 = 5` explicit component-subtraction unbinding!
-    has_cluster_nest: bool,       // HBRN0014: Relation-Cluster-Gated recursive condensation!
+    has_sub_unbind: bool,         // HBRN0014/15: `35 - 30 = 5` explicit component-subtraction unbinding!
+    has_cluster_nest: bool,       // HBRN0014/15: Relation-Cluster-Gated recursive condensation!
+    has_factor_nest: bool,        // HBRN0015: Factorized Nesting (`ax + bx -> (a+b)x`) + Split 4-Head Focus Attention!
     nest_tok_in: Vec<f32>,        // [64 * 272]
     nest_c_la: [f32; D],          // 8x8
     nest_c_ra: [f32; D],          // 8x8
@@ -6010,9 +6011,10 @@ struct RelationalKvCache {
     l2_spans: std::collections::VecDeque<(usize, [f32; D], [f32; D])>,
     l1_acc: SpanCondenserAcc,
     l2_acc: SpanCondenserAcc,
-    // HBRN0013/0014 Recursive Self-Stacking Invertible Pool (TAIL=8 + arbitrary-depth condensation, ZERO fixed 3 tiers!)
+    // HBRN0013/0014/0015 Recursive Self-Stacking Invertible Pool (TAIL=8 + arbitrary-depth condensation, ZERO fixed 3 tiers!)
     nest_tail: std::collections::VecDeque<(usize, [f32; D], [f32; D], [f32; D], [f32; 16])>,
-    nest_stack: Vec<(usize, usize, [f32; D], [f32; D], [f32; D], [f32; 16])>,
+    nest_stack: Vec<(usize, usize, [f32; D], [f32; D], [f32; D], [f32; D], [f32; 16])>,
+    last_nest_lat: Option<[f32; D]>,
     last_w_cl: [f32; 16],
     last_xd: [f32; D],
     has_xd: bool,
@@ -6029,6 +6031,7 @@ impl RelationalKvCache {
             l2_acc: SpanCondenserAcc::new(),
             nest_tail: std::collections::VecDeque::with_capacity(NEST_TAIL_WIN + 2),
             nest_stack: Vec::with_capacity(24),
+            last_nest_lat: None,
             last_w_cl: [0.0f32; 16],
             last_xd: [0.0f32; D],
             has_xd: false,
@@ -6041,28 +6044,45 @@ impl RelationalKvCache {
 
     fn push_nest_raw_with_cl(&mut self, step_idx: usize, tok272: &[f32], w_cl: &[f32], brain: &PureHcom1ClusterBrain) {
         let lat = brain.nest_encode_tok(tok272);
-        let (k, v) = brain.nest_kv(&lat);
+        let (k, v) = if brain.has_factor_nest {
+            let f_view = if let Some(prev) = self.last_nest_lat {
+                let xc = PureHcom1ClusterBrain::nest_common_8x8(&prev, &lat, 1.0, 1.0);
+                let mut fv = [0.0f32; D];
+                for j in 0..D { fv[j] = lat[j] - xc[j]; }
+                fv
+            } else {
+                lat
+            };
+            self.last_nest_lat = Some(lat);
+            brain.nest_kv_factorized(&lat, &f_view)
+        } else {
+            brain.nest_kv(&lat)
+        };
         let cs = smooth_unit16(w_cl);
         self.nest_tail.push_back((step_idx, lat, k, v, cs));
         if self.nest_tail.len() > NEST_TAIL_WIN {
             if let Some((s_old, v_old, ko, vo, co)) = self.nest_tail.pop_front() {
-                self.nest_stack.push((s_old, 1, v_old, ko, vo, co));
+                self.nest_stack.push((s_old, 1, v_old, [0.0f32; D], ko, vo, co));
                 if brain.has_cluster_nest {
-                    // HBRN0014: Relation-Cluster-Gated Recursive Condensation!
-                    // Same relation cluster (coh >= 0.72) + Fibonacci-balanced mass auto-condenses;
-                    // abrupt cluster transitions (hurt/cliff/floor change) stay crisp & separated!
+                    // HBRN0014/15: Relation-Cluster-Gated Recursive Condensation!
                     while self.nest_stack.len() >= 2 {
                         let n = self.nest_stack.len();
                         let ma = self.nest_stack[n - 2].1;
                         let mb = self.nest_stack[n - 1].1;
-                        let coh = dot16(&self.nest_stack[n - 2].5, &self.nest_stack[n - 1].5);
+                        let coh = dot16(&self.nest_stack[n - 2].6, &self.nest_stack[n - 1].6);
                         if coh >= 0.72 && ma <= 2 * mb && mb <= 2 * ma {
-                            let (sb, mb, vb, _, _, cb) = self.nest_stack.pop().unwrap();
-                            let (_sa, ma, va, _, _, ca) = self.nest_stack.pop().unwrap();
-                            let zc = brain.nest_condense(&va, &vb);
-                            let (kc, vc) = brain.nest_kv(&zc);
+                            let (sb, mb, vb, fb, _, _, cb) = self.nest_stack.pop().unwrap();
+                            let (_sa, ma, va, fa, _, _, ca) = self.nest_stack.pop().unwrap();
                             let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
-                            self.nest_stack.push((sb, ma + mb, zc, kc, vc, cm));
+                            if brain.has_factor_nest {
+                                let (xn, fn_v) = brain.nest_factor_merge(&va, &fa, &vb, &fb, ma as f32, mb as f32);
+                                let (kc, vc) = brain.nest_kv_factorized(&xn, &fn_v);
+                                self.nest_stack.push((sb, ma + mb, xn, fn_v, kc, vc, cm));
+                            } else {
+                                let zc = brain.nest_condense(&va, &vb);
+                                let (kc, vc) = brain.nest_kv(&zc);
+                                self.nest_stack.push((sb, ma + mb, zc, [0.0f32; D], kc, vc, cm));
+                            }
                         } else {
                             break;
                         }
@@ -6072,28 +6092,34 @@ impl RelationalKvCache {
                         let mut best_i = 0usize;
                         let mut best_sc = f32::NEG_INFINITY;
                         for idx in 0..(self.nest_stack.len() - 1) {
-                            let coh = dot16(&self.nest_stack[idx].5, &self.nest_stack[idx + 1].5);
+                            let coh = dot16(&self.nest_stack[idx].6, &self.nest_stack[idx + 1].6);
                             let dl = ((self.nest_stack[idx].1 as f32).ln() - (self.nest_stack[idx + 1].1 as f32).ln()).abs();
                             let sc = coh - 0.08 * dl;
                             if sc > best_sc { best_sc = sc; best_i = idx; }
                         }
-                        let (sb, mb, vb, _, _, cb) = self.nest_stack.remove(best_i + 1);
-                        let (_sa, ma, va, _, _, ca) = self.nest_stack.remove(best_i);
-                        let zc = brain.nest_condense(&va, &vb);
-                        let (kc, vc) = brain.nest_kv(&zc);
+                        let (sb, mb, vb, fb, _, _, cb) = self.nest_stack.remove(best_i + 1);
+                        let (_sa, ma, va, fa, _, _, ca) = self.nest_stack.remove(best_i);
                         let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
-                        self.nest_stack.insert(best_i, (sb, ma + mb, zc, kc, vc, cm));
+                        if brain.has_factor_nest {
+                            let (xn, fn_v) = brain.nest_factor_merge(&va, &fa, &vb, &fb, ma as f32, mb as f32);
+                            let (kc, vc) = brain.nest_kv_factorized(&xn, &fn_v);
+                            self.nest_stack.insert(best_i, (sb, ma + mb, xn, fn_v, kc, vc, cm));
+                        } else {
+                            let zc = brain.nest_condense(&va, &vb);
+                            let (kc, vc) = brain.nest_kv(&zc);
+                            self.nest_stack.insert(best_i, (sb, ma + mb, zc, [0.0f32; D], kc, vc, cm));
+                        }
                     }
                 } else {
                     while self.nest_stack.len() >= 2 {
                         let n = self.nest_stack.len();
                         if self.nest_stack[n - 1].1 == self.nest_stack[n - 2].1 {
-                            let (sb, mb, vb, _, _, cb) = self.nest_stack.pop().unwrap();
-                            let (_sa, ma, va, _, _, ca) = self.nest_stack.pop().unwrap();
+                            let (sb, mb, vb, _, _, _, cb) = self.nest_stack.pop().unwrap();
+                            let (_sa, ma, va, _, _, _, ca) = self.nest_stack.pop().unwrap();
                             let zc = brain.nest_condense(&va, &vb);
                             let (kc, vc) = brain.nest_kv(&zc);
                             let cm = blend_unit16(&ca, ma as f32, &cb, mb as f32);
-                            self.nest_stack.push((sb, ma + mb, zc, kc, vc, cm));
+                            self.nest_stack.push((sb, ma + mb, zc, [0.0f32; D], kc, vc, cm));
                         } else {
                             break;
                         }
@@ -6238,6 +6264,7 @@ struct WorldPlanStats {
 impl PureHcom1ClusterBrain {
     fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)?;
+        let is_v15 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0015";
         let is_v14 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0014";
         let is_v13 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0013";
         let is_v12 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0012";
@@ -6250,8 +6277,9 @@ impl PureHcom1ClusterBrain {
         let is_v5 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0005";
         let is_v4 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0004";
         let is_v3 = bytes.len() > 16 && &bytes[0..8] == b"HBRN0003";
-        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13 || is_v14, "Bad HBRN0003..14 magic");
-        let is_v13p = is_v13 || is_v14;
+        anyhow::ensure!(is_v3 || is_v4 || is_v5 || is_v6 || is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13 || is_v14 || is_v15, "Bad HBRN0003..15 magic");
+        let is_v13p = is_v13 || is_v14 || is_v15;
+        let is_v14p = is_v14 || is_v15;
         let mut off = 8usize;
         let k_clusters = read_u32(&bytes, &mut off)? as usize;
         let rank = read_u32(&bytes, &mut off)? as usize;
@@ -6393,12 +6421,12 @@ impl PureHcom1ClusterBrain {
             let wdx = HseqLin::read(&bytes, &mut off, D, 128)?;
             let wxd = HseqLin::read(&bytes, &mut off, D, 128)?;
             let wo8 = HseqLin::read(&bytes, &mut off, 8, 128)?;
-            let wdh = if is_v14 { HseqLin::read(&bytes, &mut off, D, 128)? } else { zlin(D, 128) };
+            let wdh = if is_v14p { HseqLin::read(&bytes, &mut off, D, 128)? } else { zlin(D, 128) };
             (wsp, wml, wmr, wfs, wfc, wdx, wxd, wo8, wdh)
         } else {
             (zlin(D, D * 4), vec![], vec![], zlin(D, D * 3), zlin(128, D * 3), zlin(D, 128), zlin(D, 128), zlin(8, 128), zlin(D, 128))
         };
-        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003..14: {} vs {}", off, bytes.len());
+        anyhow::ensure!(off == bytes.len(), "Trailing bytes in HBRN0003..15: {} vs {}", off, bytes.len());
         Ok(Self {
             k_clusters, rank, vis_sta_proj, vis_dyn_proj, txt_sem_proj, act_in_proj, q_in_proj, goal_init,
             think_layer, act_layer, head_mv9, head_sk7, head_next_z, head_stall, head_vloss, head_rec_mv, head_rec_act,
@@ -6409,8 +6437,8 @@ impl PureHcom1ClusterBrain {
             has_goal: is_v7 || is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, goal_enc, goal_route_k, goal_route_b, goal_op_ml, goal_op_mr, goal_b_proj, goal_gap_proj, goal_slot_gate,
             has_kv: is_v8 || is_v9 || is_v10 || is_v11 || is_v12 || is_v13p, kv_raw_dim, ctx_k_proj, ctx_v_proj, ctx_q_proj, ctx_o_proj, ctx_age_slope, ctx_head_bias, ctx_kv_gate, ctx_vloss_head,
             has_span_rag: is_v11 || is_v12, span_k_proj, span_v_proj, span_level_bias,
-            has_world_op: is_v12 || is_v13p, wm_sit_proj, wm_act_ml, wm_act_mr, wm_fuse, wm_fc1, wm_dxa, wm_xd_next, wm_out8, has_world_dh: is_v14, wm_dh,
-            has_invert_nest: is_v13p, has_sub_unbind: is_v14, has_cluster_nest: is_v14,
+            has_world_op: is_v12 || is_v13p, wm_sit_proj, wm_act_ml, wm_act_mr, wm_fuse, wm_fc1, wm_dxa, wm_xd_next, wm_out8, has_world_dh: is_v14p, wm_dh,
+            has_invert_nest: is_v13p, has_sub_unbind: is_v14p, has_cluster_nest: is_v14p, has_factor_nest: is_v15,
             nest_tok_in, nest_c_la, nest_c_ra, nest_c_lb, nest_c_rb, nest_comm_a,
             nest_u_la, nest_u_ra, nest_u_lb, nest_u_rb, nest_u_fc1, nest_u_a, nest_u_b, nest_k_proj, nest_v_proj, nest_mass_slope,
         })
@@ -6429,6 +6457,133 @@ impl PureHcom1ClusterBrain {
 
     fn nest_kv(&self, lat: &[f32; D]) -> ([f32; D], [f32; D]) {
         (smooth_unit64(&matvec64(&self.nest_k_proj, lat)), hseq_soft_cap64(&matvec64(&self.nest_v_proj, lat), 2.0))
+    }
+
+    /// HBRN0015 Per-Row ReLU^2 Common-Factor Extraction (`ax + bx -> x_common`, ZERO Softmax, ZERO extra params!)
+    fn nest_common_8x8(xa: &[f32; D], xb: &[f32; D], ma: f32, mb: f32) -> [f32; D] {
+        let denom = ma + mb + 1e-6;
+        let wa = ma / denom;
+        let wb = mb / denom;
+        let mut x_new = [0.0f32; D];
+        for r in 0..8 {
+            let base = r * 8;
+            let mut dot = 0.0f32;
+            let mut sqa = 0.0f32;
+            let mut sqb = 0.0f32;
+            for c in 0..8 {
+                let a = xa[base + c];
+                let b = xb[base + c];
+                dot += a * b;
+                sqa += a * a;
+                sqb += b * b;
+            }
+            let na = (sqa + 1e-6).sqrt();
+            let nb = (sqb + 1e-6).sqrt();
+            let g = (dot / (na * nb)).max(0.0);
+            let gamma = g * g;
+            for c in 0..8 {
+                x_new[base + c] = gamma * (wa * xa[base + c] + wb * xb[base + c]);
+            }
+        }
+        x_new
+    }
+
+    /// HBRN0015 Factorized Nesting Merge (`ax + bx -> (a+b)x`):
+    /// Extracts shared invariant base `X_new`, promotes residuals `(Xa - X_new) + Fa` into active focus channel,
+    /// and decomposes into Symmetric Net Sum `(A+B)` + Anti-Symmetric Order `(A-B)` + Non-Commutative Commutator!
+    fn nest_factor_merge(&self, xa: &[f32; D], fa: &[f32; D], xb: &[f32; D], fb: &[f32; D], ma: f32, mb: f32) -> ([f32; D], [f32; D]) {
+        let x_new = Self::nest_common_8x8(xa, xb, ma, mb);
+        let mut a_eff = [0.0f32; D];
+        let mut b_eff = [0.0f32; D];
+        let mut s_ab = [0.0f32; D];
+        let mut d_ab = [0.0f32; D];
+        for i in 0..D {
+            a_eff[i] = fa[i] + (xa[i] - x_new[i]);
+            b_eff[i] = fb[i] + (xb[i] - x_new[i]);
+            s_ab[i] = a_eff[i] + b_eff[i];
+            d_ab[i] = a_eff[i] - b_eff[i];
+        }
+        let ls_s = Self::mat8_mul(&self.nest_c_la, &s_ab);
+        let p_sum = Self::mat8_mul(&ls_s, &self.nest_c_ra);
+        let ld_d = Self::mat8_mul(&self.nest_c_lb, &d_ab);
+        let p_ord = Self::mat8_mul(&ld_d, &self.nest_c_rb);
+        let mut raw = [0.0f32; D];
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut comm = 0.0f32;
+                for k in 0..8 {
+                    comm += b_eff[i * 8 + k] * a_eff[j * 8 + k] - a_eff[i * 8 + k] * b_eff[j * 8 + k];
+                }
+                let idx = i * 8 + j;
+                raw[idx] = p_sum[idx] + p_ord[idx] + self.nest_comm_a * comm;
+            }
+        }
+        (x_new, hseq_soft_cap64(&raw, 2.0))
+    }
+
+    /// HBRN0015 Component-Subtraction Haar Unbinding (`F_net -> (A_hat, B_hat)`)
+    fn nest_factor_unbind_sub(&self, f_net: &[f32; D]) -> ([f32; D], [f32; D]) {
+        let uls = Self::mat8_mul(&self.nest_u_la, f_net);
+        let bs = Self::mat8_mul(&uls, &self.nest_u_ra);
+        let mut hr_s = [0.0f32; 128]; self.nest_u_fc1.fwd(f_net, &mut hr_s);
+        let mut hu_s = [0.0f32; 128];
+        for i in 0..128 { let rv = hr_s[i].max(0.0); hu_s[i] = 0.5 * rv * rv; }
+        let mut ds = [0.0f32; D]; self.nest_u_a.fwd(&hu_s, &mut ds);
+        let mut rs = [0.0f32; D];
+        for i in 0..D { rs[i] = bs[i] + ds[i]; }
+        let s_hat = hseq_soft_cap64(&rs, 2.0);
+        let ls_sh = Self::mat8_mul(&self.nest_c_la, &s_hat);
+        let ps_hat = Self::mat8_mul(&ls_sh, &self.nest_c_ra);
+        let mut f_rem = [0.0f32; D];
+        for i in 0..D { f_rem[i] = f_net[i] - ps_hat[i]; }
+        let uld = Self::mat8_mul(&self.nest_u_lb, &f_rem);
+        let bd = Self::mat8_mul(&uld, &self.nest_u_rb);
+        let mut hr_d = [0.0f32; 128]; self.nest_u_fc1.fwd(&f_rem, &mut hr_d);
+        let mut hu_d = [0.0f32; 128];
+        for i in 0..128 { let rv = hr_d[i].max(0.0); hu_d[i] = 0.5 * rv * rv; }
+        let mut dd = [0.0f32; D]; self.nest_u_b.fwd(&hu_d, &mut dd);
+        let mut rd = [0.0f32; D];
+        for i in 0..D { rd[i] = bd[i] + dd[i]; }
+        let d_hat = hseq_soft_cap64(&rd, 2.0);
+        let mut a_hat = [0.0f32; D];
+        let mut b_hat = [0.0f32; D];
+        for i in 0..D {
+            a_hat[i] = 0.5 * (s_hat[i] + d_hat[i]);
+            b_hat[i] = 0.5 * (s_hat[i] - d_hat[i]);
+        }
+        (a_hat, b_hat)
+    }
+
+    /// HBRN0015 Split 4-Head Focus-Only-on-(a+b) KV Projection (ZERO extra params!):
+    /// Heads 0..1 (dims 0..32) read ONLY `f_view`; Heads 2..3 (dims 32..64) read `x_base`.
+    fn nest_kv_factorized(&self, x_base: &[f32; D], f_view: &[f32; D]) -> ([f32; D], [f32; D]) {
+        let mut k_out = [0.0f32; D];
+        let mut v_out = [0.0f32; D];
+        let mut sq_kf = 0.0f32; let mut sq_kx = 0.0f32;
+        let mut sq_vf = 0.0f32; let mut sq_vx = 0.0f32;
+        for r in 0..32 {
+            let rk = &self.nest_k_proj[r * D..(r + 1) * D];
+            let rv = &self.nest_v_proj[r * D..(r + 1) * D];
+            let mut ak = 0.0f32; let mut av = 0.0f32;
+            for c in 0..D { ak += rk[c] * f_view[c]; av += rv[c] * f_view[c]; }
+            k_out[r] = ak; v_out[r] = av;
+            sq_kf += ak * ak; sq_vf += av * av;
+        }
+        for r in 32..D {
+            let rk = &self.nest_k_proj[r * D..(r + 1) * D];
+            let rv = &self.nest_v_proj[r * D..(r + 1) * D];
+            let mut ak = 0.0f32; let mut av = 0.0f32;
+            for c in 0..D { ak += rk[c] * x_base[c]; av += rv[c] * x_base[c]; }
+            k_out[r] = ak; v_out[r] = av;
+            sq_kx += ak * ak; sq_vx += av * av;
+        }
+        let inv_kf = 1.0f32 / (sq_kf + 1e-4).sqrt();
+        let inv_kx = 1.0f32 / (sq_kx + 1e-4).sqrt();
+        let sc_vf = 2.0f32 / ((sq_vf + 1e-8).sqrt() + 2.0f32);
+        let sc_vx = 2.0f32 / ((sq_vx + 1e-8).sqrt() + 2.0f32);
+        for r in 0..32 { k_out[r] *= inv_kf; v_out[r] *= sc_vf; }
+        for r in 32..D { k_out[r] *= inv_kx; v_out[r] *= sc_vx; }
+        (k_out, v_out)
     }
 
     fn mat8_mul(a: &[f32; D], b: &[f32; D]) -> [f32; D] {
@@ -6911,7 +7066,7 @@ impl PureHcom1ClusterBrain {
                 return self.step_clause_ltm_kv_entries(rel_slots, z_static, z_dyn, prev_a16, txt_emb, q_chain, ltm32, &[]);
             }
             let mut ents: Vec<(&[f32; D], &[f32; D], f32, usize, f32)> = Vec::with_capacity(kv.nest_stack.len() + kv.nest_tail.len());
-            for (st_end, mass, _lat, k, v, _cs) in &kv.nest_stack {
+            for (st_end, mass, _lat, _fnet, k, v, _cs) in &kv.nest_stack {
                 let delta = cur_step.saturating_sub(*st_end) as f32;
                 let age = delta.ln_1p() / 6.0;
                 let lm = (*mass as f32).log2() / 6.0;
@@ -7307,6 +7462,7 @@ impl PureHcom1ClusterBrain {
 fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
     let brain = PureHcom1ClusterBrain::load(hbrn_p)?;
     let raw = std::fs::read(par_p)?;
+    let is_p13 = raw.len() > 20 && &raw[0..8] == b"HBRNP013";
     let is_p12 = raw.len() > 20 && &raw[0..8] == b"HBRNP012";
     let is_p11 = raw.len() > 20 && &raw[0..8] == b"HBRNP011";
     let is_p10 = raw.len() > 20 && &raw[0..8] == b"HBRNP010";
@@ -7316,7 +7472,8 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
     let is_p6 = raw.len() > 20 && &raw[0..8] == b"HBRNP006";
     let is_p5 = raw.len() > 20 && &raw[0..8] == b"HBRNP005";
     let is_p3 = raw.len() > 20 && &raw[0..8] == b"HBRNP003";
-    anyhow::ensure!(is_p3 || is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12, "Bad HBRNP003..12 magic");
+    anyhow::ensure!(is_p3 || is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12 || is_p13, "Bad HBRNP003..13 magic");
+    let is_p12p = is_p12 || is_p13;
     let mut off = 8usize;
     let n = read_u32(&raw, &mut off)? as usize;
     let k_c = read_u32(&raw, &mut off)? as usize;
@@ -7330,26 +7487,26 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         let a_v = read_f32_vec(&raw, &mut off, 16)?;
         let t_v = read_f32_vec(&raw, &mut off, SEM_DIM)?;
         let q_v = read_f32_vec(&raw, &mut off, D)?;
-        let ltm_v = if is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12 { read_f32_vec(&raw, &mut off, 32)? } else { vec![0.0f32; 32] };
+        let ltm_v = if is_p5 || is_p6 || is_p7 || is_p8 || is_p9 || is_p10 || is_p11 || is_p12p { read_f32_vec(&raw, &mut off, 32)? } else { vec![0.0f32; 32] };
         let mut kv_owned: Vec<([f32; D], [f32; D], f32, usize, f32)> = Vec::new();
         let mut nest_probe_lats: Option<([f32; D], [f32; D])> = None;
-        if is_p11 || is_p12 {
+        if is_p11 || is_p12p {
             let n_raw = read_u32(&raw, &mut off)? as usize;
             let mut nkv = RelationalKvCache::new();
             let mut lat0 = [0.0f32; D]; let mut lat1 = [0.0f32; D];
             for ti in 0..n_raw {
                 let tv = read_f32_vec(&raw, &mut off, KV_RAW_DIM_V10)?;
-                let wcl_v = if is_p12 { read_f32_vec(&raw, &mut off, 16)? } else { vec![0.0f32; 16] };
+                let wcl_v = if is_p12p { read_f32_vec(&raw, &mut off, 16)? } else { vec![0.0f32; 16] };
                 if ti == 0 { lat0 = brain.nest_encode_tok(&tv); }
                 if ti == 1 { lat1 = brain.nest_encode_tok(&tv); }
-                if is_p12 {
+                if is_p12p {
                     nkv.push_nest_raw_with_cl(ti, &tv, &wcl_v, &brain);
                 } else {
                     nkv.push_nest_raw(ti, &tv, &brain);
                 }
             }
             if n_raw >= 2 { nest_probe_lats = Some((lat0, lat1)); }
-            for (st_end, mass, _lat, k, v, _cs) in &nkv.nest_stack {
+            for (st_end, mass, _lat, _fnet, k, v, _cs) in &nkv.nest_stack {
                 let age = (n_raw.saturating_sub(*st_end) as f32).ln_1p() / 6.0;
                 let lm = (*mass as f32).log2() / 6.0;
                 kv_owned.push((*k, *v, age, 0, lm));
@@ -7377,7 +7534,7 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         let r_qn = read_f32_vec(&raw, &mut off, D)?;
         let r_cw = read_f32_vec(&raw, &mut off, k_c)?;
         let r_sf = read_f32_vec(&raw, &mut off, 8)?;
-        let wm_ref = if is_p12 {
+        let wm_ref = if is_p12p {
             let pmv = read_u32(&raw, &mut off)? as usize;
             let psk = read_u32(&raw, &mut off)? as usize;
             let pmv2 = read_u32(&raw, &mut off)? as usize;
@@ -7398,11 +7555,17 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
         } else {
             None
         };
-        let nest_ref = if is_p11 || is_p12 {
+        let nest_ref = if is_p13 {
+            let r_xp = read_f32_vec(&raw, &mut off, D)?;
+            let r_fp = read_f32_vec(&raw, &mut off, D)?;
+            let r_ua = read_f32_vec(&raw, &mut off, D)?;
+            let r_ub = read_f32_vec(&raw, &mut off, D)?;
+            Some((Some(r_xp), r_fp, r_ua, r_ub))
+        } else if is_p11 || is_p12 {
             let r_zp = read_f32_vec(&raw, &mut off, D)?;
             let r_ua = read_f32_vec(&raw, &mut off, D)?;
             let r_ub = read_f32_vec(&raw, &mut off, D)?;
-            Some((r_zp, r_ua, r_ub))
+            Some((None, r_zp, r_ua, r_ub))
         } else {
             None
         };
@@ -7436,11 +7599,21 @@ fn run_verify_hbrn3(hbrn_p: &Path, par_p: &Path) -> Result<()> {
             }
             if dw > d { d = dw; }
         }
-        if let (Some((l0, l1)), Some((r_zp, r_ua, r_ub))) = (nest_probe_lats, nest_ref) {
-            let zp = brain.nest_condense(&l0, &l1);
-            let (ua, ub) = brain.nest_unbind(&zp);
-            let dn = [max_d(&zp, &r_zp), max_d(&ua, &r_ua), max_d(&ub, &r_ub)].into_iter().fold(0.0f32, f32::max);
-            if dn > d { d = dn; }
+        if let (Some((l0, l1)), Some((r_xp_opt, r_zp, r_ua, r_ub))) = (nest_probe_lats, nest_ref) {
+            if let Some(r_xp) = r_xp_opt {
+                let z0 = [0.0f32; D];
+                let (xp, fp) = brain.nest_factor_merge(&l0, &z0, &l1, &z0, 1.0, 1.0);
+                let (da, db) = brain.nest_factor_unbind_sub(&fp);
+                let mut ua = [0.0f32; D]; let mut ub = [0.0f32; D];
+                for j in 0..D { ua[j] = xp[j] + da[j]; ub[j] = xp[j] + db[j]; }
+                let dn = [max_d(&xp, &r_xp), max_d(&fp, &r_zp), max_d(&ua, &r_ua), max_d(&ub, &r_ub)].into_iter().fold(0.0f32, f32::max);
+                if dn > d { d = dn; }
+            } else {
+                let zp = brain.nest_condense(&l0, &l1);
+                let (ua, ub) = brain.nest_unbind(&zp);
+                let dn = [max_d(&zp, &r_zp), max_d(&ua, &r_ua), max_d(&ub, &r_ub)].into_iter().fold(0.0f32, f32::max);
+                if dn > d { d = dn; }
+            }
         }
         if d > gmax { gmax = d; }
         println!("  [HBRN3-PARITY #{}/{}] max_abs_diff={:.2e} | {:.3} ms CPU | act={}+{} | clusters=[{:.2},{:.2},{:.2},{:.2}]",

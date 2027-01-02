@@ -292,6 +292,123 @@ class PureHCOM1ClusterBrain(nn.Module):
         xb_hat = soft_cap64(torch.matmul(torch.matmul(self.nest_u_lb, z_rem_m), self.nest_u_rb).reshape(-1, D) + self.nest_u_b(hu_b), 2.0)
         return xa_hat.reshape(orig_shape), xb_hat.reshape(orig_shape)
 
+    @staticmethod
+    def nest_common_8x8(xa: torch.Tensor, xb: torch.Tensor, ma=1.0, mb=1.0):
+        """HBRN0015 Per-Row ReLU^2 Common-Factor Extraction (`ax + bx -> x_common`, ZERO Softmax, ZERO extra params!):
+        Discovers shared invariant structure row-by-row across the 8x8 matrix subspaces:
+          gamma_r = ReLU(<Xa[r], Xb[r]> / (||Xa[r]|| * ||Xb[r]||))^2 in [0, 1]
+          X_new[r] = gamma_r * (wa * Xa[r] + wb * Xb[r])
+        Returns (x_new, gamma_row_mean).
+        """
+        orig_shape = xa.shape
+        Xa = xa.reshape(-1, 8, 8)
+        Xb = xb.reshape(-1, 8, 8)
+        dot = (Xa * Xb).sum(dim=-1, keepdim=True)
+        na = torch.sqrt((Xa * Xa).sum(dim=-1, keepdim=True) + 1e-6)
+        nb = torch.sqrt((Xb * Xb).sum(dim=-1, keepdim=True) + 1e-6)
+        gamma = F.relu(dot / (na * nb)).square()  # [N, 8, 1]
+        if torch.is_tensor(ma):
+            ma_t = ma.reshape(-1, 1, 1).to(device=Xa.device, dtype=Xa.dtype)
+            mb_t = mb.reshape(-1, 1, 1).to(device=Xa.device, dtype=Xa.dtype)
+            denom = ma_t + mb_t + 1e-6
+            wa = ma_t / denom
+            wb = mb_t / denom
+        else:
+            denom = float(ma) + float(mb) + 1e-6
+            wa = float(ma) / denom
+            wb = float(mb) / denom
+        x_new = (gamma * (wa * Xa + wb * Xb)).reshape(orig_shape)
+        return x_new, gamma.squeeze(-1).mean(dim=-1)
+
+    def nest_factor_merge(self, xa: torch.Tensor, fa: torch.Tensor, xb: torch.Tensor, fb: torch.Tensor, ma=1.0, mb=1.0):
+        """HBRN0015 Factorized Nesting Operator (`ax + bx -> (a+b)x`, ZERO extra params, ZERO Softmax!):
+        1) Extracts shared invariant base `X_new = Common_8x8(Xa, Xb, ma, mb)` (stored ONCE, never duplicated!).
+        2) Promotes pure non-common residuals into the active focus channel:
+             A_eff = Fa + (Xa - X_new),   B_eff = Fb + (Xb - X_new)
+        3) Decomposes into Symmetric Net Sum `(A+B)` (exact `a+b` focus; auto-cancels back-and-forth `a + (-a) = 0`!)
+           + Anti-Symmetric Order `(A-B)` + Non-Commutative Commutator `(B A^T - A B^T)`!
+        """
+        orig_shape = xa.shape
+        x_new, avg_gamma = self.nest_common_8x8(xa, xb, ma, mb)
+        a_eff = fa + (xa - x_new)
+        b_eff = fb + (xb - x_new)
+        Aa = a_eff.reshape(-1, 8, 8)
+        Bb = b_eff.reshape(-1, 8, 8)
+        s_ab = Aa + Bb
+        d_ab = Aa - Bb
+        p_sum = torch.matmul(torch.matmul(self.nest_c_la, s_ab), self.nest_c_ra)
+        p_ord = torch.matmul(torch.matmul(self.nest_c_lb, d_ab), self.nest_c_rb)
+        comm = torch.matmul(Bb, Aa.transpose(-1, -2)) - torch.matmul(Aa, Bb.transpose(-1, -2))
+        f_new = soft_cap64((p_sum + p_ord + self.nest_comm_a * comm).reshape(-1, D), 2.0).reshape(orig_shape)
+        return x_new, f_new, avg_gamma
+
+    def nest_factor_unbind_sub(self, f_net: torch.Tensor):
+        """HBRN0015 Component-Subtraction Factorized Unbinding (`35 - 30 = 5` on `F_net` + exact Haar inversion!):
+        1) Recover symmetric net sum `S_hat` from `F_net`;
+        2) Subtract `L_sym @ S_hat @ R_sym` from `F_net` -> purified order residual `F_rem`;
+        3) Recover anti-symmetric order difference `D_hat` from `F_rem`;
+        4) Exact orthogonal inversion: `A_hat = 0.5*(S_hat + D_hat)`, `B_hat = 0.5*(S_hat - D_hat)`!
+        """
+        orig_shape = f_net.shape
+        zf = f_net.reshape(-1, D)
+        Zm = zf.view(-1, 8, 8)
+        hu_s = 0.5 * F.relu(self.nest_u_fc1(zf)).square()
+        s_hat = soft_cap64(torch.matmul(torch.matmul(self.nest_u_la, Zm), self.nest_u_ra).reshape(-1, D) + self.nest_u_a(hu_s), 2.0)
+        ps_hat = torch.matmul(torch.matmul(self.nest_c_la, s_hat.view(-1, 8, 8)), self.nest_c_ra)
+        z_rem_m = Zm - ps_hat
+        z_rem_f = z_rem_m.reshape(-1, D)
+        hu_d = 0.5 * F.relu(self.nest_u_fc1(z_rem_f)).square()
+        d_hat = soft_cap64(torch.matmul(torch.matmul(self.nest_u_lb, z_rem_m), self.nest_u_rb).reshape(-1, D) + self.nest_u_b(hu_d), 2.0)
+        a_hat = 0.5 * (s_hat + d_hat)
+        b_hat = 0.5 * (s_hat - d_hat)
+        return a_hat.reshape(orig_shape), b_hat.reshape(orig_shape)
+
+    def nest_kv_factorized(self, x_base: torch.Tensor, f_view: torch.Tensor):
+        """HBRN0015 Split 4-Head Focus-Only-on-(a+b) KV Projection (ZERO extra params!):
+        - Heads 0 & 1 (dims 0..32): read ONLY `f_view` (pure factored net change `a+b`, ZERO static background!)
+        - Heads 2 & 3 (dims 32..64): read `x_base` (shared invariant base `x`!)
+        Normalized independently per 32D half so 95% static background CANNOT crush a 5% lethal signal!
+        """
+        kf_raw = F.linear(f_view, self.nest_k_proj.weight[:32])
+        kx_raw = F.linear(x_base, self.nest_k_proj.weight[32:])
+        kf = kf_raw / torch.sqrt((kf_raw * kf_raw).sum(dim=-1, keepdim=True) + 1e-4)
+        kx = kx_raw / torch.sqrt((kx_raw * kx_raw).sum(dim=-1, keepdim=True) + 1e-4)
+        K = torch.cat([kf, kx], dim=-1)
+        vf_raw = F.linear(f_view, self.nest_v_proj.weight[:32])
+        vx_raw = F.linear(x_base, self.nest_v_proj.weight[32:])
+        rvf = torch.sqrt((vf_raw * vf_raw).sum(dim=-1, keepdim=True) + 1e-8)
+        rvx = torch.sqrt((vx_raw * vx_raw).sum(dim=-1, keepdim=True) + 1e-8)
+        V = torch.cat([vf_raw * (2.0 / (rvf + 2.0)), vx_raw * (2.0 / (rvx + 2.0))], dim=-1)
+        return K, V
+
+    def nest_attend_factorized(
+        self,
+        x_think: torch.Tensor,
+        gx_a: torch.Tensor,
+        nest_x_vecs: torch.Tensor,
+        nest_f_vecs: torch.Tensor,
+        nest_age: torch.Tensor,
+        nest_log_mass: torch.Tensor,
+        nest_valid: torch.Tensor = None,
+    ):
+        """HBRN0015 Split 4-Head ZERO-Softmax Sparse ReLU^2 Attention over Factorized `(X_base, F_net)` Pool!"""
+        B, M, _ = nest_x_vecs.shape
+        valid = nest_valid if nest_valid is not None else ((nest_x_vecs.abs().sum(dim=-1) + nest_f_vecs.abs().sum(dim=-1)) > 1e-6).float()
+        K_f, V_f = self.nest_kv_factorized(nest_x_vecs, nest_f_vecs)
+        K = K_f.view(B, M, KV_HEADS, KV_HD)
+        V = V_f.view(B, M, KV_HEADS, KV_HD)
+        Q = smooth_unit(self.ctx_q_proj(torch.cat([x_think, gx_a], dim=-1))).view(B, 1, KV_HEADS, KV_HD)
+        dots = (Q * K).sum(dim=-1)
+        s = F.relu(
+            dots
+            + self.ctx_age_slope.view(1, 1, KV_HEADS) * nest_age.unsqueeze(-1)
+            + self.nest_mass_slope.view(1, 1, KV_HEADS) * nest_log_mass.unsqueeze(-1)
+            + self.ctx_head_bias.view(1, 1, KV_HEADS)
+        ).square() * valid.unsqueeze(-1)
+        w = s / (s.sum(dim=1, keepdim=True) + 1e-4)
+        pooled = (w.unsqueeze(-1) * V).sum(dim=1).reshape(B, D)
+        return soft_cap64(self.ctx_o_proj(pooled), 2.0), w
+
     def nest_attend(self, x_think: torch.Tensor, gx_a: torch.Tensor, nest_vecs: torch.Tensor, nest_age: torch.Tensor, nest_log_mass: torch.Tensor, nest_valid: torch.Tensor = None):
         """Unified 4-Head ZERO-Softmax Sparse ReLU^2 Attention over self-stacked 64D nested pool (NO fixed 3 tiers!)."""
         B, M, _ = nest_vecs.shape
@@ -426,9 +543,10 @@ class PureHCOM1ClusterBrain(nn.Module):
         kv_raw: torch.Tensor = None,         # Optional [B, M, 272] cached L0+L1+L2 Span-RAG context sequence
         kv_age: torch.Tensor = None,         # Optional [B, M] log-age recency
         kv_lvl: torch.Tensor = None,         # Optional [B, M] hierarchy level (0=L0 atomic, 1=L1 16-clause, 2=L2 64-clause)
-        nest_vecs: torch.Tensor = None,      # Optional [B, M, 64] HBRN0013 unified self-stacked invertible nested pool
+        nest_vecs: torch.Tensor = None,      # Optional [B, M, 64] HBRN0013/14/15 unified self-stacked nested pool (X_base for v15)
         nest_age: torch.Tensor = None,       # Optional [B, M] log-age recency
         nest_log_mass: torch.Tensor = None,  # Optional [B, M] log2(mass)/6.0 continuous scale
+        nest_f_vecs: torch.Tensor = None,    # Optional [B, M, 64] HBRN0015 factorized focus net operator `F_net` (`a+b`)!
     ):
         B = rel_slots.size(0)
         if ltm32 is None:
@@ -499,9 +617,12 @@ class PureHCOM1ClusterBrain(nn.Module):
         s_goal_b = g_goal[0] * soft_cap64(self.goal_b_proj(gx_b), 2.0)               # [B, 64] slot 14
         s_goal_gap = g_goal[1] * soft_cap64(self.goal_gap_proj(gx_gap), 2.0)         # [B, 64] slot 15
 
-        # Stage K/S/N: HBRN0013 Unified Self-Stacking Invertible Nested Pool OR legacy HBRN0010/0011 KV
+        # Stage K/S/N: HBRN0015 Factorized Nesting OR HBRN0013/14 Unified Self-Stacking Nest OR legacy KV
         if nest_vecs is not None and nest_vecs.size(1) > 0:
-            ctx_raw, kv_w = self.nest_attend(x_think, gx_a, nest_vecs, nest_age, nest_log_mass)
+            if nest_f_vecs is not None:
+                ctx_raw, kv_w = self.nest_attend_factorized(x_think, gx_a, nest_vecs, nest_f_vecs, nest_age, nest_log_mass)
+            else:
+                ctx_raw, kv_w = self.nest_attend(x_think, gx_a, nest_vecs, nest_age, nest_log_mass)
         elif kv_raw is not None and kv_raw.size(1) > 0:
             ctx_raw, kv_w = self.kv_attend(x_think, gx_a, kv_raw, kv_age, kv_lvl=kv_lvl)
         else:
@@ -1209,6 +1330,218 @@ def export_hbrn14_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, 
                     vals = arr.detach().cpu().float().tolist()
                     f.write(struct.pack(f"<{len(vals)}f", *vals))
     print(f"[EXPORT-HBRN0014] Wrote golden parity {par_p} ({par_p.stat().st_size/1024:.1f} KB)", flush=True)
+
+
+def export_hbrn15_fp16_and_parity(brain: PureHCOM1ClusterBrain, out_hbrn: Path, s_rel, s_zs, s_zd, s_a16, s_txt, s_q):
+    """Export `PureHCOM1ClusterBrain` to FP16 `HBRN0015` (Factorized Nesting `ax + bx -> (a+b)x` +
+    Split 4-Head Focus-Only-on-(a+b) Attention + `35-30=5` Haar Unbinding + 2-Step WorldOp) + golden parity `HBRNP013`!"""
+    out_hbrn.parent.mkdir(parents=True, exist_ok=True)
+    m = brain.cpu().eval()
+    with torch.no_grad():
+        w_hm, w_hs = m.eff_hab_weights()
+        m.hab_mv.weight.copy_(w_hm); m.hab_sk.weight.copy_(w_hs)
+        w_ln_m, w_ln_s, w_lp_m, w_lp_s = m.eff_ltm_weights()
+        m.ltm_neg_mv.weight.copy_(w_ln_m); m.ltm_neg_sk.weight.copy_(w_ln_s)
+        m.ltm_pos_mv.weight.copy_(w_lp_m); m.ltm_pos_sk.weight.copy_(w_lp_s)
+        for p in m.parameters():
+            p.copy_(p.half().float())
+        for b in m.buffers():
+            if b.is_floating_point():
+                b.copy_(b.half().float())
+
+    def wf16(f, t: torch.Tensor):
+        arr = t.detach().cpu().contiguous().half()
+        f.write(struct.pack(f"<{arr.numel()}e", *arr.float().reshape(-1).tolist()))
+
+    def w_lin(f, lin: nn.Linear):
+        wf16(f, lin.weight); wf16(f, lin.bias)
+
+    def w_hcom(f, ly: HcomV3Layer):
+        for p in [
+            ly.op_wq, ly.op_wk, ly.op_wv, ly.op_wo, ly.op_wl, ly.op_wr, ly.op_wc, ly.op_norm,
+            ly.cr_wa, ly.cr_wb, ly.cr_q1, ly.cr_q2,
+            ly.cr_l2_u, ly.cr_l2_v, ly.cr_r2_u, ly.cr_r2_v,
+            ly.cr_p8, ly.cr_q8, ly.cr_gate_base,
+            ly.cr_ga1_u, ly.cr_ga1_v, ly.cr_gb1_u, ly.cr_gb1_v,
+            ly.cr_ga2_u, ly.cr_ga2_v, ly.cr_gb2_u, ly.cr_gb2_v,
+            ly.cr_fuse, ly.decays,
+        ]:
+            wf16(f, p)
+
+    with out_hbrn.open("wb") as f:
+        f.write(b"HBRN0015")
+        f.write(struct.pack("<II", m.k_clusters, m.rank))
+        w_lin(f, m.vis_sta_proj); w_lin(f, m.vis_dyn_proj); w_lin(f, m.txt_sem_proj)
+        w_lin(f, m.act_in_proj); w_lin(f, m.q_in_proj)
+        wf16(f, m.goal_init.view(-1))
+        w_hcom(f, m.think_layer); w_hcom(f, m.act_layer)
+        w_lin(f, m.head_mv9); w_lin(f, m.head_sk7)
+        w_lin(f, m.head_next_z); w_lin(f, m.head_stall); w_lin(f, m.head_vloss)
+        w_lin(f, m.head_rec_mv); w_lin(f, m.head_rec_act)
+        w_lin(f, m.router_q)
+        wf16(f, m.cluster_keys); wf16(f, m.cluster_bias)
+        wf16(f, m.cluster_slot_focus)
+        wf16(f, m.cl_w1); wf16(f, m.cl_b1); wf16(f, m.cl_w2)
+        wf16(f, m.cl_mv); wf16(f, m.cl_sk)
+        wf16(f, m.hab_mv.weight); wf16(f, m.hab_sk.weight)
+        wf16(f, m.v_basis_in.weight); wf16(f, m.v_basis_out.weight)
+        w_lin(f, m.v_q_gate); w_lin(f, m.v_k_gate)
+        wf16(f, m.v_repel_b.view(1)); wf16(f, m.v_sub_gate)
+        w_lin(f, m.v_sub_out)
+        w_lin(f, m.ltm_slot_proj)
+        wf16(f, m.ltm_ctx_gate.view(1))
+        wf16(f, m.ltm_neg_mv.weight); wf16(f, m.ltm_neg_sk.weight)
+        wf16(f, m.ltm_pos_mv.weight); wf16(f, m.ltm_pos_sk.weight)
+        wf16(f, m.goal_enc.weight)
+        wf16(f, m.goal_route_k); wf16(f, m.goal_route_b)
+        wf16(f, m.goal_op_ml); wf16(f, m.goal_op_mr)
+        w_lin(f, m.goal_b_proj); w_lin(f, m.goal_gap_proj)
+        wf16(f, m.goal_slot_gate)
+        w_lin(f, m.ctx_q_proj); wf16(f, m.ctx_o_proj.weight)
+        wf16(f, m.ctx_age_slope); wf16(f, m.ctx_head_bias)
+        wf16(f, m.ctx_kv_gate.view(1)); wf16(f, m.ctx_vloss_head.weight)
+        # Stage N: HBRN0015 Factorized Nesting (ZERO extra params!)
+        wf16(f, m.nest_tok_in.weight)
+        wf16(f, m.nest_c_la); wf16(f, m.nest_c_ra); wf16(f, m.nest_c_lb); wf16(f, m.nest_c_rb)
+        wf16(f, m.nest_comm_a.view(1))
+        wf16(f, m.nest_u_la); wf16(f, m.nest_u_ra); wf16(f, m.nest_u_lb); wf16(f, m.nest_u_rb)
+        w_lin(f, m.nest_u_fc1); w_lin(f, m.nest_u_a); w_lin(f, m.nest_u_b)
+        wf16(f, m.nest_k_proj.weight); wf16(f, m.nest_v_proj.weight)
+        wf16(f, m.nest_mass_slope)
+        # Stage W: Action-Conditioned 8x8 World-Operator + 2-Step Rollout Transition `wm_dh`
+        w_lin(f, m.wm_sit_proj)
+        wf16(f, m.wm_act_ml.weight); wf16(f, m.wm_act_mr.weight)
+        w_lin(f, m.wm_fuse); w_lin(f, m.wm_fc1)
+        w_lin(f, m.wm_dxa); w_lin(f, m.wm_xd_next); w_lin(f, m.wm_out8)
+        w_lin(f, m.wm_dh)
+    print(f"[EXPORT-HBRN0015] Wrote {out_hbrn} ({out_hbrn.stat().st_size/1024:.1f} KB FP16)", flush=True)
+
+    def _u16(v: list[float]) -> list[float]:
+        s = math.sqrt(sum(x * x for x in v) + 1e-6)
+        return [x / s for x in v]
+
+    def _blend16(ca: list[float], ma: float, cb: list[float], mb: float) -> list[float]:
+        return _u16([ma * ca[j] + mb * cb[j] for j in range(16)])
+
+    par_p = out_hbrn.with_suffix(".parity.bin")
+    n = s_rel.size(0)
+    s_a16_p = s_a16.clone()
+    s_ltm_p = torch.zeros((n, 32), dtype=torch.float32)
+    if n >= 4:
+        s_a16_p[2, 4] = 3.5; s_a16_p[2, 9] = 3.5
+        s_a16_p[3, 3] = 2.8; s_a16_p[3, 15] = 2.8
+    rng_p = torch.Generator().manual_seed(20270105)
+    probe_acts = [(4, 0), (3, 1), (1, 0), (4, 5)]
+    probe_acts2 = [(3, 0), (4, 0), (2, 0), (1, 0)]
+    z0 = torch.zeros(D, dtype=torch.float32)
+    with par_p.open("wb") as f:
+        f.write(b"HBRNP013")
+        f.write(struct.pack("<III", n, m.k_clusters, m.rank))
+        with torch.no_grad():
+            for i in range(n):
+                if i >= 2:
+                    n_raw = 28
+                    # Inject shared structure + varying deltas so common-factor extraction gamma > 0 is thoroughly exercised!
+                    base_tok = torch.randn((1, KV_RAW_DIM), generator=rng_p) * 0.20
+                    raw_toks = base_tok + torch.randn((n_raw, KV_RAW_DIM), generator=rng_p) * 0.18
+                    raw_wcl = []
+                    for ti in range(n_raw):
+                        w = [0.0] * 16
+                        if ti < 5:
+                            w[0] = 0.9; w[1] = 0.1
+                        elif ti < 7:
+                            w[5] = 1.0
+                        elif ti < 12:
+                            w[2] = 0.85; w[3] = 0.15
+                        else:
+                            w[(ti - 12) % 16] = 1.0
+                        raw_wcl.append(w)
+                    lat = m.nest_encode_tok(raw_toks)
+                    stack = []  # (end_step, mass, x_base, f_merge, f_view, c_sig)
+                    tail = []   # (step_idx, x_base, f_view, c_sig)
+                    prev_lat = None
+                    for ti in range(n_raw):
+                        cs = _u16(raw_wcl[ti])
+                        if prev_lat is None:
+                            fv = lat[ti]
+                        else:
+                            xc_leaf, _ = m.nest_common_8x8(prev_lat, lat[ti], 1.0, 1.0)
+                            fv = lat[ti] - xc_leaf
+                        prev_lat = lat[ti]
+                        tail.append((ti, lat[ti], fv, cs))
+                        if len(tail) > 8:
+                            s_old, x_old, fv_old, c_old = tail.pop(0)
+                            stack.append((s_old, 1, x_old, z0.clone(), fv_old, c_old))
+                            while len(stack) >= 2:
+                                ma, mb = stack[-2][1], stack[-1][1]
+                                coh = sum(stack[-2][5][j] * stack[-1][5][j] for j in range(16))
+                                if coh >= 0.72 and ma <= 2 * mb and mb <= 2 * ma:
+                                    sb, mb, xb, fb, _fvb, cb = stack.pop()
+                                    _, ma, xa, fa, _fva, ca = stack.pop()
+                                    xn, fn, _ = m.nest_factor_merge(xa, fa, xb, fb, float(ma), float(mb))
+                                    stack.append((sb, ma + mb, xn, fn, fn, _blend16(ca, float(ma), cb, float(mb))))
+                                else:
+                                    break
+                            while len(stack) > 16:
+                                best_i = 0; best_sc = -1e30
+                                for idx in range(len(stack) - 1):
+                                    coh = sum(stack[idx][5][j] * stack[idx + 1][5][j] for j in range(16))
+                                    dl = abs(math.log(float(stack[idx][1])) - math.log(float(stack[idx + 1][1])))
+                                    sc = coh - 0.08 * dl
+                                    if sc > best_sc:
+                                        best_sc = sc; best_i = idx
+                                sb, mb, xb, fb, _fvb, cb = stack.pop(best_i + 1)
+                                _, ma, xa, fa, _fva, ca = stack.pop(best_i)
+                                xn, fn, _ = m.nest_factor_merge(xa, fa, xb, fb, float(ma), float(mb))
+                                stack.insert(best_i, (sb, ma + mb, xn, fn, fn, _blend16(ca, float(ma), cb, float(mb))))
+                    pool_x = [x[2] for x in stack] + [x[1] for x in tail]
+                    pool_f = [x[4] for x in stack] + [x[2] for x in tail]
+                    pool_age = [math.log1p(max(0, n_raw - x[0])) / 6.0 for x in stack] + [math.log1p(max(0, n_raw - x[0])) / 6.0 for x in tail]
+                    pool_lm = [math.log2(float(x[1])) / 6.0 for x in stack] + [0.0 for _ in tail]
+                    nx = torch.stack(pool_x, dim=0).unsqueeze(0)
+                    nf = torch.stack(pool_f, dim=0).unsqueeze(0)
+                    na = torch.tensor([pool_age], dtype=torch.float32)
+                    nlm = torch.tensor([pool_lm], dtype=torch.float32)
+                    xp_pair, fp_pair, _ = m.nest_factor_merge(lat[0], z0, lat[1], z0, 1.0, 1.0)
+                    da_hat, db_hat = m.nest_factor_unbind_sub(fp_pair)
+                    ua_hat = xp_pair + da_hat
+                    ub_hat = xp_pair + db_hat
+                else:
+                    n_raw = 0; raw_toks = None; raw_wcl = None; nx = None; nf = None; na = None; nlm = None
+                    xp_pair = torch.zeros(D); fp_pair = torch.zeros(D); ua_hat = torch.zeros(D); ub_hat = torch.zeros(D)
+                out = m.step_clause(
+                    s_rel[i:i+1], s_zs[i:i+1], s_zd[i:i+1], s_a16_p[i:i+1],
+                    s_txt[i:i+1], s_q[i:i+1], ltm32=s_ltm_p[i:i+1],
+                    nest_vecs=nx, nest_age=na, nest_log_mass=nlm, nest_f_vecs=nf,
+                )
+                pmv, psk = probe_acts[i % len(probe_acts)]
+                ca16 = torch.zeros((1, 16), dtype=torch.float32)
+                ca16[0, pmv] = 1.0; ca16[0, 9 + psk] = 1.0
+                dxa_p, xd_p, po8_p, _, hsn_p = m.world_predict_v14(out["h_sit"], out["gx_gap"], ca16)
+                pmv2, psk2 = probe_acts2[i % len(probe_acts2)]
+                ca16_2 = torch.zeros((1, 16), dtype=torch.float32)
+                ca16_2[0, pmv2] = 1.0; ca16_2[0, 9 + psk2] = 1.0
+                _, _, po8_2, _, _ = m.world_predict_v14(hsn_p, out["gx_gap"], ca16_2)
+                for arr in [s_rel[i].reshape(-1), s_zs[i], s_zd[i], s_a16_p[i], s_txt[i], s_q[i], s_ltm_p[i]]:
+                    vals = arr.detach().cpu().float().tolist()
+                    f.write(struct.pack(f"<{len(vals)}f", *vals))
+                f.write(struct.pack("<I", n_raw))
+                for k_i in range(n_raw):
+                    vals = raw_toks[k_i].detach().cpu().float().tolist()
+                    f.write(struct.pack(f"<{KV_RAW_DIM}f", *vals))
+                    f.write(struct.pack("<16f", *raw_wcl[k_i]))
+                for arr in [
+                    out["mv9"][0], out["sk7"][0], out["next_z"][0],
+                    out["stall_logit"].view(1), out["vloss"].view(1), out["q_next"][0],
+                    out["cluster_w"][0], out["slot_focus"][0],
+                ]:
+                    vals = arr.detach().cpu().float().tolist()
+                    f.write(struct.pack(f"<{len(vals)}f", *vals))
+                f.write(struct.pack("<IIII", pmv, psk, pmv2, psk2))
+                for arr in [dxa_p[0], xd_p[0], po8_p[0], hsn_p[0], po8_2[0], xp_pair, fp_pair, ua_hat, ub_hat]:
+                    vals = arr.detach().cpu().float().tolist()
+                    f.write(struct.pack(f"<{len(vals)}f", *vals))
+    print(f"[EXPORT-HBRN0015] Wrote golden parity {par_p} ({par_p.stat().st_size/1024:.1f} KB)", flush=True)
 
 
 def print_emergent_cluster_heatmap(brain: PureHCOM1ClusterBrain, rel_g, zs_g, zd_g, a16_g, qin_g, zone_t, device):
