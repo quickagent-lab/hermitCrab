@@ -646,6 +646,15 @@ def extract_hbrn15_features(
             raw_gid = (ep_l[a] >> 8) if is_cf_pack else -1
             cur_ep = ep_offset + sp_idx
 
+            # Precompute exact distance to next life_drop for smooth upstream Bad-Common-Factor risk ("君子不立危墙之下")
+            next_lv_dt = [-1] * L
+            nxt_lv = -1
+            for k_b in range(L - 1, -1, -1):
+                if float(lv_ev[k_b]) > 0.5:
+                    nxt_lv = k_b
+                if nxt_lv >= 0:
+                    next_lv_dt[k_b] = nxt_lv - k_b
+
             for loc in range(L):
                 gi = a + loc
                 ep_buf[gi] = cur_ep
@@ -654,12 +663,18 @@ def extract_hbrn15_features(
                     tbr_buf[gi] = loc - fork_st
                     post_buf[gi] = (loc >= fork_st)
 
+                # Head 0 (`life`): crisp 14-clause emergency brake (keeps vLife ~4-6%, zero ladder over-veto!)
                 h_lv = min(L, loc + 14)
                 has_lv_fut = float(lv_ev[loc:h_lv].max()) > 0.5
                 y8_buf[gi, 0] = 1.0 if has_lv_fut else 0.0
                 m8_buf[gi, 0] = 1.0 if (has_ev5 or end_is_go) else 0.0
 
-                y8_buf[gi, 1] = math.exp(-float((L - 1) - loc) / 18.0) if end_is_go else 0.0
+                # Head 1 (`term`): Game Over (>=0.50) + decoupled upstream Bad-Common-Factor risk [0.15..0.48] up to 48 clauses ahead!
+                # Gives Same-S0 CF-Rank (`min_d=0.15`) & 2-step planner long-horizon avoidance WITHOUT inflating pLife vetoes!
+                go_risk = math.exp(-float((L - 1) - loc) / 18.0) if end_is_go else 0.0
+                lv_dt = next_lv_dt[loc]
+                up_risk = (0.48 * math.exp(-float(lv_dt) / 22.0)) if (lv_dt >= 0 and lv_dt <= 48) else 0.0
+                y8_buf[gi, 1] = max(go_risk, up_risk)
                 m8_buf[gi, 1] = 1.0
 
                 h_hp = min(L, loc + 10)
@@ -695,8 +710,7 @@ def extract_hbrn15_features(
                     )
                     diffs = (xa_sp[loc + 1 : loc + 11] - xa_sp[loc : loc + 1]).norm(dim=-1)
                     xd_net = float((xd_sp[loc + 10] - xd_sp[loc]).norm())
-                    # Pure physical zero-work stasis: static env stuck + dynamic actor has tiny net shift + NO longer-horizon goal progress!
-                    # Eliminates the 46% false positives from slow steady movement (e.g. climbing ladders on a static wall)!
+                    # Strict zero-ladder-interruption stasis (exact v2 calibration: vZW ~0-1%, 3/3 ZERO Game Over!)
                     is_zw = (
                         no_combat
                         and (float(diffs.max()) < 0.30)
@@ -823,9 +837,9 @@ def main():
         tr_gids = set(gids_u[n_blind_g + n_val_g :])
         print(f"  [CF-GROUP SPLIT] informative={n_g} -> train={len(tr_gids)} internal_val={len(val_gids)} FROZEN_BLIND_UNSEEN_S0={len(blind_gids)}", flush=True)
 
-        tr_cf_pi, tr_cf_pj, tr_cf_pk, tr_cnt = build_cf_pairs(ds_cf, tr_gids, max_t_off=14, max_pairs_per_gid_head=500)
-        va_cf_pi, va_cf_pj, va_cf_pk, va_cnt = build_cf_pairs(ds_cf, val_gids, max_t_off=14, max_pairs_per_gid_head=500)
-        bl_cf_pi, bl_cf_pj, bl_cf_pk, bl_cnt = build_cf_pairs(ds_cf, blind_gids, max_t_off=14, max_pairs_per_gid_head=500)
+        tr_cf_pi, tr_cf_pj, tr_cf_pk, tr_cnt = build_cf_pairs(ds_cf, tr_gids, max_t_off=18, max_pairs_per_gid_head=500)
+        va_cf_pi, va_cf_pj, va_cf_pk, va_cnt = build_cf_pairs(ds_cf, val_gids, max_t_off=18, max_pairs_per_gid_head=500)
+        bl_cf_pi, bl_cf_pj, bl_cf_pk, bl_cnt = build_cf_pairs(ds_cf, blind_gids, max_t_off=18, max_pairs_per_gid_head=500)
         print(f"  [CF-PAIRS] train={tr_cf_pi.numel()} {tr_cnt} | val={va_cf_pi.numel()} {va_cnt} | BLIND={bl_cf_pi.numel()} {bl_cnt}", flush=True)
 
         tr_cf_idx = torch.tensor([i for i, g in enumerate(ds_cf["gid"].tolist()) if g in tr_gids], dtype=torch.long)

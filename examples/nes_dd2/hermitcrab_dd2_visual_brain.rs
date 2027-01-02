@@ -9003,6 +9003,9 @@ fn run_auto_counterfactual_replay(
         a_fail: usize,
         snap: RingSnap,
         prefix_recs: Vec<CfRec>, // Up to 128 real clauses immediately preceding S_0!
+        /// Bad-Common-Factor Backtracking ("坏公因自动回溯 / 君子不立危墙之下"):
+        /// Ancestor snapshots `(rewind_delta, snap, prefix_recs, a_fail_into_s0)` at S_0-32 and S_0-64.
+        bt_snaps: Vec<(usize, RingSnap, Vec<CfRec>, usize)>,
     }
 
     let l2_dist = |a: &[f32; D], b: &[f32; D]| -> f32 {
@@ -9028,6 +9031,7 @@ fn run_auto_counterfactual_replay(
             ("f1_h1",  &cps.f1,    1,  3, 1.00,  0.00, 0.45,  900),
             ("f2_h1",  &cps.f2,    2,  5, 1.00,  0.00, 0.45,  900),
             ("f2_h2",  &cps.f2,    2, 17, 0.96,  0.01, 0.55,  900),
+            ("f3_h0",  &cps.f3,      3,  0, 1.00,  0.00, 0.00,  900),
             ("f3_h1",  &cps.f3,      3,  7, 1.00,  0.00, 0.40,  900),
             ("f3_h2",  &cps.f3,      3, 19, 1.04, -0.01, 0.55,  900),
             ("f4_h1",  &cps.f4_left, 4,  0, 1.00,  0.00, 0.35,  900),
@@ -9076,7 +9080,7 @@ fn run_auto_counterfactual_replay(
         let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
         let mut recent_hp: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
 
-        let mut ring: std::collections::VecDeque<RingSnap> = std::collections::VecDeque::with_capacity(20);
+        let mut ring: std::collections::VecDeque<RingSnap> = std::collections::VecDeque::with_capacity(44);
         let mut xa_hist: Vec<[f32; D]> = Vec::with_capacity(max_s);
         let mut mv_hist: Vec<usize> = Vec::with_capacity(max_s);
         let mut rec_hist: Vec<CfRec> = Vec::with_capacity(max_s);
@@ -9101,7 +9105,7 @@ fn run_auto_counterfactual_replay(
             if step % save_every == 0 {
                 let mut nes_state = Vec::new();
                 if deck.save_state(&mut nes_state).is_ok() {
-                    if ring.len() >= 32 { ring.pop_front(); }
+                    if ring.len() >= 44 { ring.pop_front(); }
                     ring.push_back(RingSnap {
                         step,
                         nes_state,
@@ -9230,8 +9234,31 @@ fn run_auto_counterfactual_replay(
                     for m in 1..9 { if cnt[m] > cnt[a_fail] { a_fail = m; } }
                     let p_start = snap.step.saturating_sub(128);
                     let prefix_recs = rec_hist[p_start..snap.step].to_vec();
-                    println!("  [CF-DISCOVER] scout={:<8} reason={:<9} t_fail={:4} -> rewind S0={:4} (prefix={:3}, a_fail={})",
-                        tag, reason, step, snap.step, prefix_recs.len(), a_fail);
+                    // Collect up to 2 ancestor snapshots (S_0 - 32, S_0 - 64) for Bad-Common-Factor Backtracking
+                    let mut bt_snaps: Vec<(usize, RingSnap, Vec<CfRec>, usize)> = Vec::new();
+                    let mut last_bt_step = snap.step;
+                    for &bt_delta in &[32usize, 64usize] {
+                        if snap.step >= bt_delta {
+                            let bt_target = snap.step - bt_delta;
+                            if let Some(bs) = ring.iter().rev().find(|s| s.step <= bt_target).cloned() {
+                                if bs.step + 16 <= last_bt_step {
+                                    let mut bcnt = [0usize; 9];
+                                    for k in bs.step..snap.step {
+                                        let m = mv_hist[k].min(8);
+                                        if m > 0 { bcnt[m] += 1; }
+                                    }
+                                    let mut a_bt = 1usize;
+                                    for m in 1..9 { if bcnt[m] > bcnt[a_bt] { a_bt = m; } }
+                                    let bp_start = bs.step.saturating_sub(128);
+                                    let bprefix = rec_hist[bp_start..bs.step].to_vec();
+                                    last_bt_step = bs.step;
+                                    bt_snaps.push((snap.step - bs.step, bs, bprefix, a_bt));
+                                }
+                            }
+                        }
+                    }
+                    println!("  [CF-DISCOVER] scout={:<8} reason={:<9} t_fail={:4} -> rewind S0={:4} (prefix={:3}, a_fail={}, bt_ancestors={})",
+                        tag, reason, step, snap.step, prefix_recs.len(), a_fail, bt_snaps.len());
                     found.push(TroubleNode {
                         tag: tag.to_string(),
                         reason: reason.to_string(),
@@ -9241,6 +9268,7 @@ fn run_auto_counterfactual_replay(
                         a_fail,
                         snap,
                         prefix_recs,
+                        bt_snaps,
                     });
                     last_cap_step = step;
                 }
@@ -9256,15 +9284,28 @@ fn run_auto_counterfactual_replay(
         all_nodes.len(), t0.elapsed().as_secs_f64());
 
     // Phase 2: Reload EXACT same S_0 across 16 diverse evolutionary trial strategies ("排除法：展示各种方式，看哪个有大进展")
+    // Plus Bad-Common-Factor Backtracking ("坏公因自动回溯 / 君子不立危墙之下"):
+    // When >= 8/16 branches from S_0 lose a life or die, S_0 itself is proven to be a Bad Common Factor ->
+    // automatically backtrack to S_0 - 32 (and S_0 - 64 if still >= 10/16 bad) and re-run 16 branches!
     const N_BR: usize = 16;
-    let br_len: usize = if hazard_focus { 96 } else { 160 };
-    let mut jobs: Vec<(usize, usize)> = Vec::with_capacity(all_nodes.len() * N_BR);
-    for gid in 0..all_nodes.len() {
-        for b in 0..N_BR { jobs.push((gid, b)); }
-    }
+    let base_br_len: usize = if hazard_focus { 96 } else { 160 };
 
+    struct CfTask<'a> {
+        emit_gid: usize,
+        src_nid: usize,
+        bt_delta: usize,
+        tag: String,
+        reason: String,
+        zone: u8,
+        gain: f32,
+        bias: f32,
+        a_fail: usize,
+        snap: &'a RingSnap,
+        prefix_recs: &'a [CfRec],
+        br_len: usize,
+    }
     struct BrOut {
-        gid: usize,
+        task_idx: usize,
         b: usize,
         recs: Vec<CfRec>,
         dead: bool,
@@ -9276,227 +9317,343 @@ fn run_auto_counterfactual_replay(
         end_rgba: Vec<u8>,
     }
 
-    let br_results: Vec<BrOut> = jobs.par_iter().map(|&(gid, b)| {
-        let node = &all_nodes[gid];
-        let snap = &node.snap;
-        let gain = node.gain; let bias = node.bias;
-        let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
-            if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
-                for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
-            }
-            fr
-        };
-        let mut deck = new_deck(&rom_bytes).unwrap();
-        deck.load_state(&mut Cursor::new(&snap.nes_state)).unwrap();
-        let mut cur_frames = snap.cur_frames.clone();
-        let mut q_chain = snap.q_chain;
-        let mut prev_exec = snap.prev_exec;
-        let mut rep_trk = snap.rep_trk.clone();
-        let mut kv_cache = snap.kv_cache.clone();
-        let mut prev_kv = snap.prev_kv;
-        let mut pending_masks: Vec<u8> = Vec::new();
-        let zero_txt = [0.0f32; SEM_DIM]; let zero_ltm = [0.0f32; 32]; let zero_ev5 = [0.0f32; 5];
-        let mut rng = seed.wrapping_mul(6364136223846793005)
-            ^ ((gid as u64 + 1).wrapping_mul(1442695040888963407))
-            ^ ((b as u64 + 1).wrapping_mul(2862933555777941757));
-
-        let fork_step = node.prefix_recs.len();
-        let ep_id = ((gid as u32) << 8) | (b as u32);
-        let mut recs: Vec<CfRec> = Vec::with_capacity(fork_step + br_len);
-        for (pi, pr) in node.prefix_recs.iter().enumerate() {
-            let mut r = pr.clone();
-            r.ep_id = ep_id;
-            r.step_id = pi as u32;
-            r.stall = fork_step as f32;
-            recs.push(r);
+    let run_cf_batch = |tasks: &[CfTask<'_>]| -> Vec<BrOut> {
+        let mut jobs: Vec<(usize, usize)> = Vec::with_capacity(tasks.len() * N_BR);
+        for ti in 0..tasks.len() {
+            for b in 0..N_BR { jobs.push((ti, b)); }
         }
-
-        // Alt cardinal direction for branches 12..15 (excluding a_fail)
-        let cardinals = [3usize, 4usize, 2usize, 1usize]; // LEFT, RIGHT, DOWN, UP
-        let mut alt_dirs = Vec::with_capacity(4);
-        for &d in &cardinals { if d != node.a_fail { alt_dirs.push(d); } }
-        if alt_dirs.len() < 4 { alt_dirs.push(0); }
-
-        let mut no_hud = 0u32;
-        let mut dead = false;
-        let mut s2 = false;
-        let mut br_xa: Vec<[f32; D]> = Vec::with_capacity(br_len);
-        // Seed prev_hud from saved S0 RGBA (deck.frame_buffer() is blank immediately after load_state!)
-        let mut prev_hud = capture_hud_pixels(&snap.s0_rgba);
-        let mut br_lv = 0usize;
-        let mut br_hp = 0usize;
-        let mut br_sc = 0usize;
-
-        // Evolutionary 12-way sustained action trials (24 clauses = 4.8s -> enough to escape 1F dead-end OR cross 3F away from right cliff!)
-        let hazard_grid: [(usize, usize); 12] = [
-            (3, 0), (4, 0), (1, 0), (2, 0),         // Sustained Left, Right, Up, Down (Walk/Climb)
-            (5, 0), (7, 0), (6, 0), (8, 0),         // UpLeft, DownLeft, UpRight, DownRight
-            (3, 2), (4, 1), (3, 3), (4, 3),         // Left/Right Punch & JumpKick
-        ];
-        let mut wp_br = WorldPlanStats::default();
-
-        for t in 0..br_len {
-            let abs_step = snap.step + t;
-            let ho = hippo.forward_clause6(&cur_frames);
-            let q_in = q_chain;
-            let xa_cur = brain.goal_encode(&ho.rel_slots);
-            let xd_cur = brain.dyn_encode(&ho.z_dyn);
-            if let Some((p_st, p_xa, p_mv, p_sk)) = prev_kv.take() {
-                kv_cache.push_with_xd(p_st, &p_xa, &xa_cur, &xd_cur, p_mv, p_sk, &zero_ev5, &brain);
-            } else {
-                kv_cache.seed_xd(&xd_cur);
-            }
-            let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
-            let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, abs_step);
-            kv_cache.set_cluster_w(&bo.cluster_w);
-            q_chain = bo.q_next;
-
-            // Generic action-space counterfactual interventions (ZERO game-specific coordinates/rules!)
-            let mut mv_adj = bo.mv9;
-            let mut sk_adj = bo.sk7;
-            let (mv_i, sk_i) = if hazard_focus && b >= 1 && b <= 12 && t < 24 {
-                hazard_grid[b - 1]
-            } else if hazard_focus && b >= 1 && b <= 12 {
-                brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
-            } else if b == 0 {
-                brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
-            } else if b <= 3 {
-                let tp = [0.45f32, 0.70, 0.95][b - 1];
-                (sample_cat_temp(&mv_adj, tp, &mut rng).0, sample_cat_temp(&sk_adj, tp, &mut rng).0)
-            } else if b <= 7 {
-                // Counterfactual do(not a_fail) for first 22 clauses, then normal policy
-                if t < 22 {
-                    mv_adj[node.a_fail] -= 3.2;
-                    (sample_cat_temp(&mv_adj, 0.75, &mut rng).0, sample_cat_temp(&sk_adj, 0.75, &mut rng).0)
-                } else {
-                    (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
+        jobs.par_iter().map(|&(ti, b)| {
+            let task = &tasks[ti];
+            let snap = task.snap;
+            let gain = task.gain; let bias = task.bias;
+            let br_len = task.br_len;
+            let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+                if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
+                    for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
                 }
-            } else if b <= 11 {
-                // Counterfactual do(engage combat + suppress a_fail) for first 30 clauses, then normal policy
-                if t < 30 {
-                    mv_adj[node.a_fail] -= 2.2;
-                    for s in 1..7 { sk_adj[s] += 0.75; }
-                    (sample_cat_temp(&mv_adj, 0.70, &mut rng).0, sample_cat_temp(&sk_adj, 0.70, &mut rng).0)
-                } else {
-                    (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
-                }
-            } else {
-                // Counterfactual do(sustained cardinal walk/climb in {LEFT, RIGHT, DOWN, UP}) for 28 clauses (5.6s, full floor climb / screen push!)
-                if t < 28 {
-                    let ad = alt_dirs[(b - 12) % alt_dirs.len()];
-                    mv_adj[node.a_fail] -= 2.5;
-                    mv_adj[ad] += 2.8;
-                    sk_adj[0] += 1.6;
-                    (sample_cat_temp(&mv_adj, 0.55, &mut rng).0, sample_cat_temp(&sk_adj, 0.55, &mut rng).0)
-                } else {
-                    (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
-                }
+                fr
             };
-            let old_lp = log_prob_at_temp(&bo.mv9, mv_i, 0.44) + log_prob_at_temp(&bo.sk7, sk_i, 0.44);
+            let mut deck = new_deck(&rom_bytes).unwrap();
+            deck.load_state(&mut Cursor::new(&snap.nes_state)).unwrap();
+            let mut cur_frames = snap.cur_frames.clone();
+            let mut q_chain = snap.q_chain;
+            let mut prev_exec = snap.prev_exec;
+            let mut rep_trk = snap.rep_trk.clone();
+            let mut kv_cache = snap.kv_cache.clone();
+            let mut prev_kv = snap.prev_kv;
+            let mut pending_masks: Vec<u8> = Vec::new();
+            let zero_txt = [0.0f32; SEM_DIM]; let zero_ltm = [0.0f32; 32]; let zero_ev5 = [0.0f32; 5];
+            let mut rng = seed.wrapping_mul(6364136223846793005)
+                ^ ((task.emit_gid as u64 + 1).wrapping_mul(1442695040888963407))
+                ^ ((b as u64 + 1).wrapping_mul(2862933555777941757));
 
-            if pending_masks.len() < 12 {
-                let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
-                let pad_to = ((seq.len() + 11) / 12) * 12;
-                while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
-                pending_masks = seq;
-                prev_exec = Some((mv_i, sk_i));
+            let fork_step = task.prefix_recs.len();
+            let ep_id = ((task.emit_gid as u32) << 8) | (b as u32);
+            let mut recs: Vec<CfRec> = Vec::with_capacity(fork_step + br_len);
+            for (pi, pr) in task.prefix_recs.iter().enumerate() {
+                let mut r = pr.clone();
+                r.ep_id = ep_id;
+                r.step_id = pi as u32;
+                r.stall = fork_step as f32;
+                recs.push(r);
             }
-            let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
-            cur_frames.clear();
-            for slot in 0..6 {
-                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
-                for sub in 0..2 { apply_mask(&mut deck, chunk12[slot * 2 + sub]); let _ = deck.clock_frame(); }
-            }
-            prev_kv = Some((abs_step, xa_cur, mv_i, sk_i));
-            br_xa.push(xa_cur);
 
-            let fb = deck.frame_buffer();
-            let cur_hud = capture_hud_pixels(fb);
-            let sc_chg = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
-            let hp_drop_bars = if hud_p1_visible(fb) && prev_hud.hp_lit_px > cur_hud.hp_lit_px + 14 {
-                ((prev_hud.hp_lit_px - cur_hud.hp_lit_px) as f32 / 24.0).clamp(0.5, 4.0)
-            } else { 0.0 };
-            let lv_drop = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud.lives_rgb) >= 5 && cur_hud.hp_lit_px >= prev_hud.hp_lit_px;
-            prev_hud = cur_hud;
-            if sc_chg { br_sc += 1; }
-            if hp_drop_bars > 0.0 { br_hp += 1; }
-            if lv_drop { br_lv += 1; }
-            let ev5_rec = [
-                if sc_chg { 1.0 } else { 0.0 },
-                0.0,
-                (hp_drop_bars / 4.0).clamp(0.0, 1.0),
-                if lv_drop { 1.0 } else { 0.0 },
-                0.0,
+            let cardinals = [3usize, 4usize, 2usize, 1usize]; // LEFT, RIGHT, DOWN, UP
+            let mut alt_dirs = Vec::with_capacity(4);
+            for &d in &cardinals { if d != task.a_fail { alt_dirs.push(d); } }
+            if alt_dirs.len() < 4 { alt_dirs.push(0); }
+
+            let mut no_hud = 0u32;
+            let mut dead = false;
+            let mut s2 = false;
+            let mut br_xa: Vec<[f32; D]> = Vec::with_capacity(br_len);
+            let mut prev_hud = capture_hud_pixels(&snap.s0_rgba);
+            let mut br_lv = 0usize;
+            let mut br_hp = 0usize;
+            let mut br_sc = 0usize;
+
+            let hazard_grid: [(usize, usize); 12] = [
+                (3, 0), (4, 0), (1, 0), (2, 0),         // Sustained Left, Right, Up, Down (Walk/Climb)
+                (5, 0), (7, 0), (6, 0), (8, 0),         // UpLeft, DownLeft, UpRight, DownRight
+                (3, 2), (4, 1), (3, 3), (4, 3),         // Left/Right Punch & JumpKick
             ];
-            if is_stage2_green_skyline(fb) { s2 = true; }
-            if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
-            if t > 8 && no_hud >= 10 { dead = true; }
-            let done_b = if s2 || dead { 1u8 } else { 0u8 };
-            let rew_b = if s2 { 100.0 } else if dead { -10.0 } else { 0.0 };
+            let mut wp_br = WorldPlanStats::default();
 
-            recs.push(CfRec {
-                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: ev5_rec,
-                mv: mv_i as u8, sk: sk_i as u8, done: done_b, zone: node.zone, old_lp, rew: rew_b,
-                vloss: bo.vloss, stall: fork_step as f32, ep_id, step_id: (fork_step + t) as u32,
-            });
-            if done_b == 1 { break; }
-        }
+            for t in 0..br_len {
+                let abs_step = snap.step + t;
+                let ho = hippo.forward_clause6(&cur_frames);
+                let q_in = q_chain;
+                let xa_cur = brain.goal_encode(&ho.rel_slots);
+                let xd_cur = brain.dyn_encode(&ho.z_dyn);
+                if let Some((p_st, p_xa, p_mv, p_sk)) = prev_kv.take() {
+                    kv_cache.push_with_xd(p_st, &p_xa, &xa_cur, &xd_cur, p_mv, p_sk, &zero_ev5, &brain);
+                } else {
+                    kv_cache.seed_xd(&xd_cur);
+                }
+                let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
+                let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_in, &zero_ltm, &kv_cache, abs_step);
+                kv_cache.set_cluster_w(&bo.cluster_w);
+                q_chain = bo.q_next;
 
-        let mut futile_cnt = 0usize;
-        let mut run = 0usize;
-        for k in 1..br_xa.len() {
-            if l2_dist(&br_xa[k], &br_xa[k - 1]) <= 0.24 {
-                run += 1;
-                if run >= 3 { futile_cnt += 1; }
-            } else {
-                run = 0;
+                let mut mv_adj = bo.mv9;
+                let mut sk_adj = bo.sk7;
+                let (mv_i, sk_i) = if hazard_focus && b >= 1 && b <= 12 && t < 24 {
+                    hazard_grid[b - 1]
+                } else if hazard_focus && b >= 1 && b <= 12 {
+                    brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
+                } else if b == 0 {
+                    brain.plan_optimal_action(&bo, 0.80, &mut wp_br)
+                } else if b <= 3 {
+                    let tp = [0.45f32, 0.70, 0.95][b - 1];
+                    (sample_cat_temp(&mv_adj, tp, &mut rng).0, sample_cat_temp(&sk_adj, tp, &mut rng).0)
+                } else if b <= 7 {
+                    if t < 22 {
+                        mv_adj[task.a_fail] -= 3.2;
+                        (sample_cat_temp(&mv_adj, 0.75, &mut rng).0, sample_cat_temp(&sk_adj, 0.75, &mut rng).0)
+                    } else {
+                        (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
+                    }
+                } else if b <= 11 {
+                    if t < 30 {
+                        mv_adj[task.a_fail] -= 2.2;
+                        for s in 1..7 { sk_adj[s] += 0.75; }
+                        (sample_cat_temp(&mv_adj, 0.70, &mut rng).0, sample_cat_temp(&sk_adj, 0.70, &mut rng).0)
+                    } else {
+                        (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
+                    }
+                } else {
+                    if t < 28 {
+                        let ad = alt_dirs[(b - 12) % alt_dirs.len()];
+                        mv_adj[task.a_fail] -= 2.5;
+                        mv_adj[ad] += 2.8;
+                        sk_adj[0] += 1.6;
+                        (sample_cat_temp(&mv_adj, 0.55, &mut rng).0, sample_cat_temp(&sk_adj, 0.55, &mut rng).0)
+                    } else {
+                        (sample_cat_temp(&mv_adj, 0.45, &mut rng).0, sample_cat_temp(&sk_adj, 0.45, &mut rng).0)
+                    }
+                };
+                let old_lp = log_prob_at_temp(&bo.mv9, mv_i, 0.44) + log_prob_at_temp(&bo.sk7, sk_i, 0.44);
+
+                if pending_masks.len() < 12 {
+                    let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+                    let pad_to = ((seq.len() + 11) / 12) * 12;
+                    while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
+                    pending_masks = seq;
+                    prev_exec = Some((mv_i, sk_i));
+                }
+                let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
+                cur_frames.clear();
+                for slot in 0..6 {
+                    cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                    for sub in 0..2 { apply_mask(&mut deck, chunk12[slot * 2 + sub]); let _ = deck.clock_frame(); }
+                }
+                prev_kv = Some((abs_step, xa_cur, mv_i, sk_i));
+                br_xa.push(xa_cur);
+
+                let fb = deck.frame_buffer();
+                let cur_hud = capture_hud_pixels(fb);
+                let sc_chg = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud.score_rgb) >= 6;
+                let hp_drop_bars = if hud_p1_visible(fb) && prev_hud.hp_lit_px > cur_hud.hp_lit_px + 14 {
+                    ((prev_hud.hp_lit_px - cur_hud.hp_lit_px) as f32 / 24.0).clamp(0.5, 4.0)
+                } else { 0.0 };
+                let lv_drop = hud_p1_visible(fb) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud.lives_rgb) >= 5 && cur_hud.hp_lit_px >= prev_hud.hp_lit_px;
+                prev_hud = cur_hud;
+                if sc_chg { br_sc += 1; }
+                if hp_drop_bars > 0.0 { br_hp += 1; }
+                if lv_drop { br_lv += 1; }
+                let ev5_rec = [
+                    if sc_chg { 1.0 } else { 0.0 },
+                    0.0,
+                    (hp_drop_bars / 4.0).clamp(0.0, 1.0),
+                    if lv_drop { 1.0 } else { 0.0 },
+                    0.0,
+                ];
+                if is_stage2_green_skyline(fb) { s2 = true; }
+                if !hud_p1_visible(fb) { no_hud += 1; } else { no_hud = 0; }
+                if t > 8 && no_hud >= 10 { dead = true; }
+                let done_b = if s2 || dead { 1u8 } else { 0u8 };
+                let rew_b = if s2 { 100.0 } else if dead { -10.0 } else { 0.0 };
+
+                recs.push(CfRec {
+                    rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32: zero_ltm, ev5: ev5_rec,
+                    mv: mv_i as u8, sk: sk_i as u8, done: done_b, zone: task.zone, old_lp, rew: rew_b,
+                    vloss: bo.vloss, stall: fork_step as f32, ep_id, step_id: (fork_step + t) as u32,
+                });
+                if done_b == 1 { break; }
             }
-        }
-        let tail_start = br_xa.len().saturating_sub(40);
-        let mut end_novel = 0.0f32;
-        for k in tail_start..br_xa.len() {
-            end_novel += l2_dist(&br_xa[k], &snap.xa_s0);
-        }
-        if br_xa.len() > tail_start { end_novel /= (br_xa.len() - tail_start) as f32; }
 
-        let _ = br_hp;
-        BrOut { gid, b, recs, dead, s2, br_lv, br_sc, futile_cnt, end_novel, end_rgba: deck.frame_buffer().to_vec() }
+            let mut futile_cnt = 0usize;
+            let mut run = 0usize;
+            for k in 1..br_xa.len() {
+                if l2_dist(&br_xa[k], &br_xa[k - 1]) <= 0.24 {
+                    run += 1;
+                    if run >= 3 { futile_cnt += 1; }
+                } else {
+                    run = 0;
+                }
+            }
+            let tail_start = br_xa.len().saturating_sub(40);
+            let mut end_novel = 0.0f32;
+            for k in tail_start..br_xa.len() {
+                end_novel += l2_dist(&br_xa[k], &snap.xa_s0);
+            }
+            if br_xa.len() > tail_start { end_novel /= (br_xa.len() - tail_start) as f32; }
+
+            let _ = br_hp;
+            BrOut { task_idx: ti, b, recs, dead, s2, br_lv, br_sc, futile_cnt, end_novel, end_rgba: deck.frame_buffer().to_vec() }
+        }).collect()
+    };
+
+    let score_of = |r: &BrOut| -> f32 {
+        (if r.s2 { 10.0 } else { 0.0 })
+            + (if r.dead { -10.0 } else { 0.0 })
+            - 6.0 * (r.br_lv as f32)
+            + 0.25 * (r.br_sc as f32)
+            + r.end_novel
+            - 0.025 * (r.futile_cnt as f32)
+    };
+
+    // Pass 1: Base S_0 counterfactual replays
+    let mut next_emit_gid = 0usize;
+    let base_tasks: Vec<CfTask<'_>> = all_nodes.iter().enumerate().map(|(nid, node)| {
+        let eg = next_emit_gid; next_emit_gid += 1;
+        CfTask {
+            emit_gid: eg, src_nid: nid, bt_delta: 0,
+            tag: node.tag.clone(), reason: node.reason.clone(),
+            zone: node.zone, gain: node.gain, bias: node.bias,
+            a_fail: node.a_fail, snap: &node.snap, prefix_recs: &node.prefix_recs,
+            br_len: base_br_len,
+        }
     }).collect();
+    let base_res = run_cf_batch(&base_tasks);
 
-    // Group audit + save diagnostic PNGs (S0, worst branch end, best evolutionary survivor end)
-    let mut kept_recs: Vec<&Vec<CfRec>> = Vec::new();
-    for gid in 0..all_nodes.len() {
-        let node = &all_nodes[gid];
-        let g_brs: Vec<&BrOut> = br_results.iter().filter(|r| r.gid == gid).collect();
+    let mut kept_recs: Vec<Vec<CfRec>> = Vec::new();
+    let mut emitted_groups = 0usize;
+    let mut bt1_tasks: Vec<CfTask<'_>> = Vec::new();
+    let mut base_bad_by_nid: Vec<usize> = vec![0; all_nodes.len()];
+
+    for (ti, task) in base_tasks.iter().enumerate() {
+        let g_brs: Vec<&BrOut> = base_res.iter().filter(|r| r.task_idx == ti).collect();
         let n_dead = g_brs.iter().filter(|r| r.dead).count();
-        let n_lv = g_brs.iter().filter(|r| r.br_lv > 0 || r.dead).count();
+        let n_bad = g_brs.iter().filter(|r| r.br_lv > 0 || r.dead).count();
         let n_s2 = g_brs.iter().filter(|r| r.s2).count();
         let n_fut = g_brs.iter().filter(|r| r.futile_cnt >= 20).count();
-        let score_of = |r: &BrOut| -> f32 {
-            (if r.s2 { 10.0 } else { 0.0 })
-                + (if r.dead { -10.0 } else { 0.0 })
-                - 6.0 * (r.br_lv as f32)
-                + 0.25 * (r.br_sc as f32)
-                + r.end_novel
-                - 0.025 * (r.futile_cnt as f32)
-        };
+        base_bad_by_nid[task.src_nid] = n_bad;
         let best = g_brs.iter().max_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
-        let _ = n_lv;
         let worst = g_brs.iter().min_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
-        println!("  [CF-GROUP g{:02}] {:<8} {:<8} S0={:4} a_fail={} | dead={:2} s2={:2} hi_fut={:2} | worst(b{:02}: nov={:.2} fut={:3} dead={}) vs best(b{:02}: nov={:.2} fut={:3} s2={})",
-            gid, node.tag, node.reason, node.snap.step, node.a_fail, n_dead, n_s2, n_fut,
-            worst.b, worst.end_novel, worst.futile_cnt, worst.dead as u8,
-            best.b, best.end_novel, best.futile_cnt, best.s2 as u8);
-        if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, node.snap.s0_rgba.clone()) {
-            let _ = im.save(diag_dir.join(format!("g{:02}_{}_{}_S0.png", gid, node.tag, node.reason)));
+        let will_bt = n_bad >= 8 && !all_nodes[task.src_nid].bt_snaps.is_empty();
+        println!("  [CF-GROUP g{:02}] {:<8} {:<8} S0={:4} a_fail={} | bad={:2}/16 dead={:2} s2={:2} hi_fut={:2} {} | worst(b{:02}: nov={:.2} lv={}) vs best(b{:02}: nov={:.2} lv={} s2={})",
+            task.emit_gid, task.tag, task.reason, task.snap.step, task.a_fail, n_bad, n_dead, n_s2, n_fut,
+            if will_bt { "-> BAD_COMMON_FACTOR! BACKTRACK!" } else { "" },
+            worst.b, worst.end_novel, worst.br_lv,
+            best.b, best.end_novel, best.br_lv, best.s2 as u8);
+        if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, task.snap.s0_rgba.clone()) {
+            let _ = im.save(diag_dir.join(format!("g{:02}_{}_{}_S0.png", task.emit_gid, task.tag, task.reason)));
         }
         if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, worst.end_rgba.clone()) {
-            let _ = im.save(diag_dir.join(format!("g{:02}_{}_worst_b{:02}.png", gid, node.tag, worst.b)));
+            let _ = im.save(diag_dir.join(format!("g{:02}_{}_worst_b{:02}.png", task.emit_gid, task.tag, worst.b)));
         }
         if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, best.end_rgba.clone()) {
-            let _ = im.save(diag_dir.join(format!("g{:02}_{}_best_b{:02}.png", gid, node.tag, best.b)));
+            let _ = im.save(diag_dir.join(format!("g{:02}_{}_best_b{:02}.png", task.emit_gid, task.tag, best.b)));
         }
-        for r in g_brs { kept_recs.push(&r.recs); }
+        if will_bt {
+            let (bt_d, ref bsnap, ref bpref, a_bt) = all_nodes[task.src_nid].bt_snaps[0];
+            let eg = next_emit_gid; next_emit_gid += 1;
+            bt1_tasks.push(CfTask {
+                emit_gid: eg, src_nid: task.src_nid, bt_delta: bt_d,
+                tag: format!("{}_bt{}", task.tag, bt_d),
+                reason: format!("bt_{}", task.reason),
+                zone: task.zone, gain: task.gain, bias: task.bias,
+                a_fail: a_bt, snap: bsnap, prefix_recs: bpref,
+                br_len: base_br_len + bt_d.min(48),
+            });
+        }
+        emitted_groups += 1;
+    }
+    for r in base_res { kept_recs.push(r.recs); }
+
+    // Pass 2: Bad-Common-Factor Backtracking Stage 1 (S_0 - 32)
+    let mut bt2_tasks: Vec<CfTask<'_>> = Vec::new();
+    let mut n_bt_emitted = 0usize;
+    if !bt1_tasks.is_empty() {
+        println!("[CF-BACKTRACK-1] {} bad-common-factor nodes (bad>=8/16) -> backtracking 1 nested span upstream...", bt1_tasks.len());
+        let bt1_res = run_cf_batch(&bt1_tasks);
+        let mut keep_ti = vec![false; bt1_tasks.len()];
+        for (ti, task) in bt1_tasks.iter().enumerate() {
+            let g_brs: Vec<&BrOut> = bt1_res.iter().filter(|r| r.task_idx == ti).collect();
+            let n_dead = g_brs.iter().filter(|r| r.dead).count();
+            let n_bad = g_brs.iter().filter(|r| r.br_lv > 0 || r.dead).count();
+            let n_s2 = g_brs.iter().filter(|r| r.s2).count();
+            let base_bad = base_bad_by_nid[task.src_nid];
+            let improved = n_bad < base_bad;
+            let informative = n_bad > 0 && n_bad < N_BR;
+            keep_ti[ti] = improved || informative;
+            let best = g_brs.iter().max_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+            let worst = g_brs.iter().min_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+            let will_bt2 = n_bad >= 10 && all_nodes[task.src_nid].bt_snaps.len() >= 2;
+            println!("  [CF-BT1 g{:02}] {:<14} S_bt={:4} (-{:2}) a_into={} | bad={:2}/16 (was {:2}/16) dead={:2} s2={:2} keep={} {} | best(b{:02}: nov={:.2} lv={})",
+                task.emit_gid, task.tag, task.snap.step, task.bt_delta, task.a_fail, n_bad, base_bad, n_dead, n_s2, keep_ti[ti] as u8,
+                if will_bt2 { "-> DEEP_BT2!" } else { "" }, best.b, best.end_novel, best.br_lv);
+            if keep_ti[ti] {
+                if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, task.snap.s0_rgba.clone()) {
+                    let _ = im.save(diag_dir.join(format!("g{:02}_{}_S0.png", task.emit_gid, task.tag)));
+                }
+                if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, worst.end_rgba.clone()) {
+                    let _ = im.save(diag_dir.join(format!("g{:02}_{}_worst_b{:02}.png", task.emit_gid, task.tag, worst.b)));
+                }
+                if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, best.end_rgba.clone()) {
+                    let _ = im.save(diag_dir.join(format!("g{:02}_{}_best_b{:02}.png", task.emit_gid, task.tag, best.b)));
+                }
+                emitted_groups += 1;
+                n_bt_emitted += 1;
+            }
+            if will_bt2 {
+                let (bt_d, ref bsnap, ref bpref, a_bt) = all_nodes[task.src_nid].bt_snaps[1];
+                let eg = next_emit_gid; next_emit_gid += 1;
+                bt2_tasks.push(CfTask {
+                    emit_gid: eg, src_nid: task.src_nid, bt_delta: bt_d,
+                    tag: format!("{}_bt{}", all_nodes[task.src_nid].tag, bt_d),
+                    reason: format!("bt2_{}", all_nodes[task.src_nid].reason),
+                    zone: task.zone, gain: task.gain, bias: task.bias,
+                    a_fail: a_bt, snap: bsnap, prefix_recs: bpref,
+                    br_len: base_br_len + bt_d.min(64),
+                });
+            }
+        }
+        for r in bt1_res {
+            if keep_ti[r.task_idx] { kept_recs.push(r.recs); }
+        }
+    }
+
+    // Pass 3: Bad-Common-Factor Backtracking Stage 2 (S_0 - 64) if S_0 - 32 STILL had >= 10/16 bad!
+    if !bt2_tasks.is_empty() {
+        println!("[CF-BACKTRACK-2] {} deep bad-common-factor nodes (bt1 bad>=10/16) -> backtracking 2 nested spans upstream...", bt2_tasks.len());
+        let bt2_res = run_cf_batch(&bt2_tasks);
+        let mut keep_ti = vec![false; bt2_tasks.len()];
+        for (ti, task) in bt2_tasks.iter().enumerate() {
+            let g_brs: Vec<&BrOut> = bt2_res.iter().filter(|r| r.task_idx == ti).collect();
+            let n_dead = g_brs.iter().filter(|r| r.dead).count();
+            let n_bad = g_brs.iter().filter(|r| r.br_lv > 0 || r.dead).count();
+            let n_s2 = g_brs.iter().filter(|r| r.s2).count();
+            let base_bad = base_bad_by_nid[task.src_nid];
+            keep_ti[ti] = (n_bad < base_bad) || (n_bad > 0 && n_bad < N_BR);
+            let best = g_brs.iter().max_by(|a, b| score_of(a).partial_cmp(&score_of(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+            println!("  [CF-BT2 g{:02}] {:<14} S_bt={:4} (-{:2}) a_into={} | bad={:2}/16 (was {:2}/16) dead={:2} s2={:2} keep={} | best(b{:02}: nov={:.2} lv={})",
+                task.emit_gid, task.tag, task.snap.step, task.bt_delta, task.a_fail, n_bad, base_bad, n_dead, n_s2, keep_ti[ti] as u8, best.b, best.end_novel, best.br_lv);
+            if keep_ti[ti] {
+                if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, task.snap.s0_rgba.clone()) {
+                    let _ = im.save(diag_dir.join(format!("g{:02}_{}_S0.png", task.emit_gid, task.tag)));
+                }
+                if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, best.end_rgba.clone()) {
+                    let _ = im.save(diag_dir.join(format!("g{:02}_{}_best_b{:02}.png", task.emit_gid, task.tag, best.b)));
+                }
+                emitted_groups += 1;
+                n_bt_emitted += 1;
+            }
+        }
+        for r in bt2_res {
+            if keep_ti[r.task_idx] { kept_recs.push(r.recs); }
+        }
     }
 
     let total_steps: usize = kept_recs.iter().map(|x| x.len()).sum();
@@ -9523,8 +9680,8 @@ fn run_auto_counterfactual_replay(
         }
     }
     std::fs::write(out_bin, &buf)?;
-    println!("[CF-REPLAY] Wrote {} ({} groups, {} branches, {} steps, {:.1} MB, {:.1}s CPU)",
-        out_bin.display(), all_nodes.len(), kept_recs.len(), total_steps, buf.len() as f64 / (1024.0 * 1024.0), t0.elapsed().as_secs_f64());
+    println!("[CF-REPLAY] Wrote {} ({} groups [{} base + {} backtracked], {} branches, {} steps, {:.1} MB, {:.1}s CPU)",
+        out_bin.display(), emitted_groups, all_nodes.len(), n_bt_emitted, kept_recs.len(), total_steps, buf.len() as f64 / (1024.0 * 1024.0), t0.elapsed().as_secs_f64());
     Ok(())
 }
 
