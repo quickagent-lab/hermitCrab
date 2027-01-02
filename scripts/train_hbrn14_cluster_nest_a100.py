@@ -696,6 +696,7 @@ def extract_hbrn14_features(
         "y8_next": torch.cat(all_y8_next, dim=0), "m8_next": torch.cat(all_m8_next, dim=0), "v2": torch.cat(all_v2, dim=0),
         "gid": torch.cat(all_gid, dim=0), "tbr": torch.cat(all_tbr, dim=0), "post": torch.cat(all_post, dim=0), "ep": torch.cat(all_ep, dim=0),
         "feat": torch.cat(all_feat_out, dim=0), "mv9": torch.cat(all_mv9, dim=0), "sk7": torch.cat(all_sk7, dim=0),
+        "rew": torch.cat([load_hrld30([p])["rew"] for p in paths], dim=0),
     }
 
 
@@ -759,7 +760,8 @@ def compile_reasoning_v14_into_fast_hippo(
     device: torch.device,
     ds_cf: dict = None,
     tr_gids: set = None,
-    epochs: int = 12,
+    ds_gold: dict = None,
+    epochs: int = 16,
     lr: float = 3.0e-4,
 ):
     """Phase C: Natural-Evolution Survivor Self-Distillation + 2-Step WorldOp Audit (ZERO PPO!):
@@ -817,28 +819,27 @@ def compile_reasoning_v14_into_fast_hippo(
                 continue
             br_stats.sort(key=lambda x: x[0], reverse=True)
             any_fail = any(x[1] for x in br_stats)
-            fit_gap = br_stats[0][0] - br_stats[-1][0]
-            if not (any_fail or fit_gap >= 0.25):
+            if not any_fail:
                 continue
-            # 殊途同归 (Keep ALL qualified zero-life-loss winning survivors — NO artificial Top-2 cap!):
-            # Focus strictly on the immediate decision brink (`0 <= tbr < 8`) where the trouble node diverges
-            # (NEVER imitate 24-clause brute-force exploration walks!), so Action Hippocampus learns sharp
-            # cliff/trap avoidance without distorting fluent combat & navigation!
+            # 殊途同归 — STRICTLY LETHAL-NODE ZERO-LIFE-LOSS SURVIVORS ONLY:
+            # Focus ONLY on real life-or-death trouble nodes (`any_fail=True`, where failing branches actually lost a life!),
+            # keeping ALL zero-life-loss winning branches at the decision brink (`0 <= tbr < 10`) so Action Hippocampus
+            # naturally stops walking toward cliffs/pits WITHOUT diluting combat with non-lethal loop branches!
             best_fit = br_stats[0][0]
             med_fit = br_stats[len(br_stats) // 2][0]
-            fit_floor = max(med_fit + 0.08, best_fit - 0.45)
+            fit_floor = max(med_fit + 0.05, best_fit - 0.50)
             picked = 0
             for fit, failed, pg, zw, w_idxs in br_stats:
                 if failed:
                     continue
                 if picked > 0 and fit < fit_floor:
                     break
-                brink_idxs = [i for i in w_idxs if 0 <= tbr_arr[i] < 8]
+                brink_idxs = [i for i in w_idxs if 0 <= tbr_arr[i] < 10]
                 evo_idx_list.extend(brink_idxs)
                 picked += 1
             if picked > 0:
                 n_evo_groups += 1
-    print(f"  [PHASE-C EVO-SURVIVORS] Selected {len(evo_idx_list)} winning brink steps (tbr<8) across {n_evo_groups} training trouble groups (ZERO PPO!)", flush=True)
+    print(f"  [PHASE-C EVO-SURVIVORS] Selected {len(evo_idx_list)} lethal-brink zero-life-loss steps (tbr<10) across {n_evo_groups} LETHAL trouble groups (ZERO PPO!)", flush=True)
 
     # 2) Audit normal training states via 2-step WorldOp
     sub_n = min(40000, N)
@@ -881,48 +882,64 @@ def compile_reasoning_v14_into_fast_hippo(
             p_best2 = p_c2[torch.arange(B, device=device), best_ci]
             deadly_v = (
                 ((p_fast[:, 0] >= 0.24) & (p_fast[:, 0] > p_best[:, 0] + 0.16))
-                | ((p_fast[:, 0] >= 0.085) & (p_fast[:, 0] > (p_best[:, 0] + 0.015) * 1.65) & (p_fast[:, 0] > p_best[:, 0] + 0.045))
+                | ((p_fast[:, 0] >= 0.13) & (p_fast[:, 0] > (p_best[:, 0] + 0.015) * 2.0) & (p_fast[:, 0] > p_best[:, 0] + 0.075))
                 | ((p_fast2[:, 0] >= 0.30) & (p_fast2[:, 0] > p_best2[:, 0] + 0.16))
-                | ((p_fast2[:, 0] >= 0.10) & (p_fast2[:, 0] > (p_best2[:, 0] + 0.015) * 1.75) & (p_fast2[:, 0] > p_best2[:, 0] + 0.05))
+                | ((p_fast2[:, 0] >= 0.15) & (p_fast2[:, 0] > (p_best2[:, 0] + 0.015) * 2.0) & (p_fast2[:, 0] > p_best2[:, 0] + 0.075))
             )
-            hurt_v = (p_fast[:, 3] >= 0.46) & (p_fast[:, 3] > p_best[:, 3] + 0.14)
-            zw_v = (p_fast[:, 6] >= 0.62) & (p_fast[:, 6] > p_best[:, 6] + 0.14)
-            veto_m = deadly_v | hurt_v | zw_v
+            hurt_v = (p_fast[:, 3] >= 0.48) & (p_fast[:, 3] > p_best[:, 3] + 0.16)
+            veto_m = deadly_v | hurt_v
             opt_mv[st : st + B] = torch.where(veto_m, cand_mv[best_ci], mv_f).cpu()
             opt_sk[st : st + B] = torch.where(veto_m, cand_sk[best_ci], sk_f).cpu()
             is_veto[st : st + B] = veto_m.cpu()
 
     n_veto = int(is_veto.sum())
-    print(f"  [PHASE-C WORLDOP] Audited {sub_n} states -> 2-step WorldOp found {n_veto} ({100.0*n_veto/sub_n:.1f}%) survival/anti-stasis upgrades!", flush=True)
+    print(f"  [PHASE-C WORLDOP] Audited {sub_n} states -> 2-step WorldOp found {n_veto} ({100.0*n_veto/sub_n:.1f}%) PURE SURVIVAL upgrades (deadly/sandwich only, ZERO vZW noise!)", flush=True)
     if n_veto < 50 and len(evo_idx_list) < 50:
         return
 
-    fast_params = [brain.cl_mv, brain.cl_sk, brain.head_mv9.weight, brain.head_mv9.bias, brain.head_sk7.weight, brain.head_sk7.bias]
+    # UNFREEZE K=16 RELATION-CLUSTER HIDDEN EXPERTS (`cl_w1, cl_b1, cl_mv, cl_sk` + gentle `router_q / cluster_bias`):
+    # Keep `nest_*` (0.9964 subtraction unbinding) & `WorldOp` (80.6% blind CF-Rank) 100% FROZEN!
+    # Unfreezing `cl_w1 / cl_b1` finally gives the K=16 experts nonlinear capacity to erase legacy 3F/4F cliff habits
+    # at the feature level, while router-anchor MSE prevents cluster collapse and 0.10x lr on global heads prevents forgetting!
+    cl_params = [brain.cl_w1, brain.cl_b1, brain.cl_mv, brain.cl_sk]
+    rt_params = [brain.router_q.weight, brain.router_q.bias, brain.cluster_bias]
+    gl_params = [brain.head_mv9.weight, brain.head_mv9.bias, brain.head_sk7.weight, brain.head_sk7.bias]
+    fast_params = cl_params + rt_params + gl_params
     for p in brain.parameters():
         p.requires_grad_(False)
     for p in fast_params:
         p.requires_grad_(True)
-    opt_c = torch.optim.AdamW(fast_params, lr=lr, weight_decay=1e-4)
+    opt_c = torch.optim.AdamW([
+        {"params": cl_params, "lr": lr},
+        {"params": rt_params, "lr": lr * 0.20},
+        {"params": gl_params, "lr": lr * 0.10},
+    ], weight_decay=1e-4)
+    sched_c = torch.optim.lr_scheduler.CosineAnnealingLR(opt_c, T_max=max(1, epochs), eta_min=lr * 0.10)
 
     feat_sub = tr_ds["feat"][perm].to(device)
     xt_sub = tr_ds["sit_in"][perm, :D].to(device)
     mv9_ref = tr_ds["mv9"][perm].to(device); sk7_ref = tr_ds["sk7"][perm].to(device)
     omv_g = opt_mv.to(device); osk_g = opt_sk.to(device); vet_g = is_veto.to(device)
 
-    def precompute_hw(feat_t, xt_t, mv9_r, sk7_r):
-        with torch.no_grad():
-            q_ctx = brain.router_q(xt_t)
-            q_ctx = q_ctx / torch.sqrt((q_ctx * q_ctx).sum(-1, keepdim=True) + 1e-6)
-            kn = brain.cluster_keys / torch.sqrt((brain.cluster_keys * brain.cluster_keys).sum(-1, keepdim=True) + 1e-6)
-            ca = F.relu(q_ctx @ kn.t() + brain.cluster_bias.unsqueeze(0)).square()
-            w_cl_s = ca / (ca.sum(-1, keepdim=True) + 1e-4)
-            h_raw = torch.einsum("bd,krd->bkr", feat_t, brain.cl_w1) + brain.cl_b1.unsqueeze(0)
-            h_w_s = (0.5 * F.relu(h_raw).square()) * w_cl_s.unsqueeze(-1)
-            m_err = mv9_r - (brain.head_mv9(feat_t) + torch.einsum("bkr,kor->bo", h_w_s, brain.cl_mv))
-            s_err = sk7_r - (brain.head_sk7(feat_t) + torch.einsum("bkr,kor->bo", h_w_s, brain.cl_sk))
-        return h_w_s, m_err, s_err
+    def cluster_fwd(feat_t, xt_t, m_err, s_err):
+        q_ctx = brain.router_q(xt_t)
+        q_ctx = q_ctx / torch.sqrt((q_ctx * q_ctx).sum(-1, keepdim=True) + 1e-6)
+        kn = brain.cluster_keys / torch.sqrt((brain.cluster_keys * brain.cluster_keys).sum(-1, keepdim=True) + 1e-6)
+        ca = F.relu(q_ctx @ kn.t() + brain.cluster_bias.unsqueeze(0)).square()
+        w_cl_s = ca / (ca.sum(-1, keepdim=True) + 1e-4)
+        h_raw = torch.einsum("bd,krd->bkr", feat_t, brain.cl_w1) + brain.cl_b1.unsqueeze(0)
+        h_w_s = (0.5 * F.relu(h_raw).square()) * w_cl_s.unsqueeze(-1)
+        mv9 = brain.head_mv9(feat_t) + torch.einsum("bkr,kor->bo", h_w_s, brain.cl_mv) + m_err
+        sk7 = brain.head_sk7(feat_t) + torch.einsum("bkr,kor->bo", h_w_s, brain.cl_sk) + s_err
+        return mv9, sk7, w_cl_s
 
-    h_w_s, mv9_base_err, sk7_base_err = precompute_hw(feat_sub, xt_sub, mv9_ref, sk7_ref)
+    def precompute_ref(feat_t, xt_t, mv9_r, sk7_r):
+        with torch.no_grad():
+            z0 = torch.zeros_like(mv9_r); s0 = torch.zeros_like(sk7_r)
+            m_out, s_out, w_cl_r = cluster_fwd(feat_t, xt_t, z0, s0)
+            return w_cl_r, (mv9_r - m_out), (sk7_r - s_out)
+
+    wcl_ref_sub, mv9_base_err, sk7_base_err = precompute_ref(feat_sub, xt_sub, mv9_ref, sk7_ref)
 
     has_evo = len(evo_idx_list) >= 32
     if has_evo:
@@ -932,32 +949,51 @@ def compile_reasoning_v14_into_fast_hippo(
         evo_mv9_r = ds_cf["mv9"][ei_t].to(device); evo_sk7_r = ds_cf["sk7"][ei_t].to(device)
         evo_mv_gt = ds_cf["a16"][ei_t, :9].argmax(dim=-1).to(device)
         evo_sk_gt = ds_cf["a16"][ei_t, 9:16].argmax(dim=-1).to(device)
-        evo_hw, evo_merr, evo_serr = precompute_hw(evo_feat, evo_xt, evo_mv9_r, evo_sk7_r)
+        _, evo_merr, evo_serr = precompute_ref(evo_feat, evo_xt, evo_mv9_r, evo_sk7_r)
         N_evo = evo_feat.size(0)
+
+    has_gold = ds_gold is not None and (ds_gold["rew"] > 0.5).sum().item() >= 64
+    if has_gold:
+        gi_t = torch.where(ds_gold["rew"] > 0.5)[0]
+        g_feat = ds_gold["feat"][gi_t].to(device)
+        g_xt = ds_gold["sit_in"][gi_t, :D].to(device)
+        g_mv9_r = ds_gold["mv9"][gi_t].to(device); g_sk7_r = ds_gold["sk7"][gi_t].to(device)
+        g_mv_gt = ds_gold["a16"][gi_t, :9].argmax(dim=-1).to(device)
+        g_sk_gt = ds_gold["a16"][gi_t, 9:16].argmax(dim=-1).to(device)
+        _, g_merr, g_serr = precompute_ref(g_feat, g_xt, g_mv9_r, g_sk7_r)
+        N_gold = g_feat.size(0)
+        print(f"  [PHASE-C GOLDEN-ARENA] Loaded {N_gold} verified ZERO-LIFE-LOSS multi-weight winning steps (UNFROZEN K=16 cl_w1/cl_b1/router_q)!", flush=True)
 
     for ep in range(1, epochs + 1):
         p_ord = torch.randperm(sub_n, device=device)
-        tot_l = 0.0; tot_ev = 0.0; nb = 0
+        tot_l = 0.0; tot_kp = 0.0; tot_ev = 0.0; tot_gd = 0.0; tot_gacc = 0.0; nb = 0
         for st in range(0, sub_n, 512):
             bi = p_ord[st : st + 512]
-            mv9 = brain.head_mv9(feat_sub[bi]) + torch.einsum("bkr,kor->bo", h_w_s[bi], brain.cl_mv) + mv9_base_err[bi]
-            sk7 = brain.head_sk7(feat_sub[bi]) + torch.einsum("bkr,kor->bo", h_w_s[bi], brain.cl_sk) + sk7_base_err[bi]
+            mv9, sk7, wcl_s = cluster_fwd(feat_sub[bi], xt_sub[bi], mv9_base_err[bi], sk7_base_err[bi])
             vm = vet_g[bi]
-            l_keep = F.mse_loss(mv9[~vm], mv9_ref[bi][~vm]) + F.mse_loss(sk7[~vm], sk7_ref[bi][~vm]) if (~vm).any() else 0.0
-            l_up = (F.cross_entropy(mv9[vm], omv_g[bi][vm]) + F.cross_entropy(sk7[vm], osk_g[bi][vm])) if vm.any() else 0.0
+            l_keep = F.mse_loss(mv9[~vm], mv9_ref[bi][~vm]) + F.mse_loss(sk7[~vm], sk7_ref[bi][~vm]) if (~vm).any() else torch.tensor(0.0, device=device)
+            l_rt = F.mse_loss(wcl_s[~vm], wcl_ref_sub[bi][~vm]) if (~vm).any() else torch.tensor(0.0, device=device)
+            l_up = (F.cross_entropy(mv9[vm], omv_g[bi][vm]) + F.cross_entropy(sk7[vm], osk_g[bi][vm])) if vm.any() else torch.tensor(0.0, device=device)
             if has_evo:
                 eb = torch.randint(0, N_evo, (256,), device=device)
-                emv = brain.head_mv9(evo_feat[eb]) + torch.einsum("bkr,kor->bo", evo_hw[eb], brain.cl_mv) + evo_merr[eb]
-                esk = brain.head_sk7(evo_feat[eb]) + torch.einsum("bkr,kor->bo", evo_hw[eb], brain.cl_sk) + evo_serr[eb]
+                emv, esk, _ = cluster_fwd(evo_feat[eb], evo_xt[eb], evo_merr[eb], evo_serr[eb])
                 l_evo = F.cross_entropy(emv, evo_mv_gt[eb]) + F.cross_entropy(esk, evo_sk_gt[eb])
             else:
                 l_evo = torch.tensor(0.0, device=device)
-            loss = 2.6 * l_keep + 0.35 * l_up + 0.15 * l_evo
+            if has_gold:
+                gb = torch.randint(0, N_gold, (384,), device=device)
+                gmv, gsk, _ = cluster_fwd(g_feat[gb], g_xt[gb], g_merr[gb], g_serr[gb])
+                l_gold = F.cross_entropy(gmv, g_mv_gt[gb]) + F.cross_entropy(gsk, g_sk_gt[gb])
+                tot_gacc += float((gmv.argmax(dim=-1) == g_mv_gt[gb]).float().mean().item())
+            else:
+                l_gold = torch.tensor(0.0, device=device)
+            loss = 2.6 * l_keep + 0.50 * l_rt + 0.60 * l_up + 0.30 * l_evo + 0.85 * l_gold
             opt_c.zero_grad(set_to_none=True); loss.backward()
             torch.nn.utils.clip_grad_norm_(fast_params, 1.0); opt_c.step()
-            tot_l += float(loss); tot_ev += float(l_evo); nb += 1
+            tot_l += float(loss); tot_kp += float(l_keep); tot_ev += float(l_evo); tot_gd += float(l_gold); nb += 1
+        sched_c.step()
         if ep == 1 or ep % 4 == 0 or ep == epochs:
-            print(f"  [PHASE-C EP {ep:02d}/{epochs}] total={tot_l/nb:.4f} evo_survivor_ce={tot_ev/nb:.4f}", flush=True)
+            print(f"  [PHASE-C EP {ep:02d}/{epochs}] total={tot_l/nb:.4f} keep_mse={tot_kp/nb:.4f} evo_ce={tot_ev/nb:.4f} gold_ce={tot_gd/nb:.4f} gold_mv_acc={100.0*tot_gacc/nb:.1f}%", flush=True)
 
 
 def main():
@@ -965,6 +1001,7 @@ def main():
     ap.add_argument("--init-pt", type=Path, required=True)
     ap.add_argument("--traj", type=Path, nargs="+", required=True)
     ap.add_argument("--cf-pack", type=Path, nargs="+", default=[])
+    ap.add_argument("--golden-pack", type=Path, nargs="+", default=[])
     ap.add_argument("--blind-traj", type=Path, nargs="+", required=True)
     ap.add_argument("--parity-ref", type=Path, required=True)
     ap.add_argument("--out-pt", type=Path, required=True)
@@ -1147,7 +1184,30 @@ def main():
             else:
                 l_cf = torch.tensor(0.0, device=device)
 
-            loss = 1.5 * l_phys + 1.0 * l_sens + 1.0 * l_out + 1.5 * l_cf + 0.85 * l_r2
+            # Domain-Agnostic Directional Physical Consistency Loss (ZERO hardcoded NES rules!):
+            # If moving horizontally (`mv in {L,R,UL,UR,DL,DR}`) is lethal (`life_drop=1`) from state `S`,
+            # swapping ONLY to another same-direction skill/diagonal (`R <-> UR/DR x {B,A,JK,HK}`, `L <-> UL/DL x {B,A,JK,HK}`)
+            # MUST remain high-risk (`p_same >= 0.78 * p_orig`), curing OOD `R -> RHK / URB` cliff hallucinations!
+            lv_pos = (y8[:, 0] > 0.5) & (m8[:, 0] > 0.5)
+            mv_id = a16[:, :9].argmax(dim=-1)
+            horiz_pos = lv_pos & ((mv_id == 3) | (mv_id == 4) | (mv_id >= 5))
+            if horiz_pos.sum().item() >= 8:
+                hi = torch.where(horiz_pos)[0]
+                is_left = (mv_id[hi] == 3) | (mv_id[hi] == 5) | (mv_id[hi] == 7)
+                left_opts = torch.tensor([3, 5, 7], device=device)
+                right_opts = torch.tensor([4, 6, 8], device=device)
+                r_m = torch.randint(0, 3, (hi.numel(),), device=device)
+                alt_mv = torch.where(is_left, left_opts[r_m], right_opts[r_m])
+                alt_sk = torch.randint(0, 6, (hi.numel(),), device=device)
+                a16_alt = torch.zeros((hi.numel(), 16), device=device)
+                a16_alt.scatter_(1, alt_mv.unsqueeze(1), 1.0)
+                a16_alt.scatter_(1, (9 + alt_sk).unsqueeze(1), 1.0)
+                (_, _, p8_alt, _, _), _ = wm_forward_v14_from_sitin(brain, si[hi], gp[hi], a16_alt)
+                l_dir = F.relu(0.78 * p8[hi, 0].detach().clamp(min=0.45) - p8_alt[:, 0]).square().mean() * 3.0
+            else:
+                l_dir = torch.tensor(0.0, device=device)
+
+            loss = 1.5 * l_phys + 1.0 * l_sens + 1.0 * l_out + 1.5 * l_cf + 0.85 * l_r2 + 1.2 * l_dir
             opt.zero_grad(set_to_none=True); loss.backward()
             torch.nn.utils.clip_grad_norm_(wm_params, 1.5); opt.step()
             sum_phys += float(l_phys); sum_sens += float(l_sens); sum_out += float(l_out); sum_cf += float(l_cf); sum_r2 += float(l_r2)
@@ -1180,10 +1240,12 @@ def main():
         torch.save({"state_dict": {k: v.cpu() for k, v in brain.state_dict().items()}, "k_clusters": args.k_clusters}, pure_pt)
         export_hbrn14_fp16_and_parity(brain, pure_hbrn, s_rel, s_zs, s_zd, s_a16, s_txt, s_q)
         brain.to(device)
+        ds_gold = extract_hbrn14_features(args.golden_pack, brain, device, is_cf_pack=False, tag="GOLD") if args.golden_pack else None
         compile_reasoning_v14_into_fast_hippo(
             brain, tr_ds, device,
             ds_cf=ds_cf, tr_gids=(tr_gids if ds_cf is not None else None),
-            epochs=8, lr=2.0e-4,
+            ds_gold=ds_gold,
+            epochs=24, lr=3.5e-4,
         )
 
     torch.save({"state_dict": {k: v.cpu() for k, v in brain.state_dict().items()}, "k_clusters": args.k_clusters}, args.out_pt)

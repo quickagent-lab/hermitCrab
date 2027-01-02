@@ -1072,8 +1072,9 @@ fn build_all_cps(rom_bytes: &[u8], qarec_path: &Path) -> Result<AllCheckpoints> 
             f_3f = f;
             deck.save_state(&mut f3)?;
         }
-        if !f3.is_empty() && f4_left.is_empty() && f > f_3f + 90 && d2 <= 55 && r48 < 185 && p1 >= 30 && hud_p1_visible(deck.frame_buffer()) {
+        if !f3.is_empty() && f4_left.is_empty() && f > f_3f + 60 && r48 >= 150 && p1 >= 30 && hud_p1_visible(deck.frame_buffer()) {
             deck.save_state(&mut f4_left)?;
+            println!("[BUILD-CPS] Captured f4_left (3F->4F ladder top!) at f={} r48={} d0={} d1={} d2={}", f, r48, d0, d1, d2);
         }
         if boss.is_empty() && f >= 8720 && r48 >= 200 && e1 >= 25 {
             f_boss = f;
@@ -1925,6 +1926,16 @@ fn main() -> Result<()> {
         let diag_dir = PathBuf::from(args.get(7).map(|s| s.as_str()).unwrap_or("checkpoints/nes_dd2_hermitcrab/cf_hazard_diag"));
         let seed: u64 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(202702);
         return run_auto_counterfactual_replay(&rom_p, &qarec_p, &hseq_p, &hbrn3_p, &out_bin, &diag_dir, seed, true);
+    }
+    if mode == "--record-multiweight-arena" {
+        let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
+        let qarec_p = PathBuf::from(args.get(3).context("qarec_path")?);
+        let hseq_p = PathBuf::from(args.get(4).context("hseq2_path")?);
+        let out_bin = PathBuf::from(args.get(5).context("out_bin")?);
+        let diag_dir = PathBuf::from(args.get(6).context("diag_dir")?);
+        let brain_paths: Vec<PathBuf> = args.iter().skip(7).map(PathBuf::from).collect();
+        anyhow::ensure!(!brain_paths.is_empty(), "Need at least 1 brain path!");
+        return run_multiweight_arena(&rom_p, &qarec_p, &hseq_p, &out_bin, &diag_dir, &brain_paths);
     }
     if mode == "--diag-ladder-stall" {
         let rom_p = PathBuf::from(args.get(2).context("rom_path")?);
@@ -6221,6 +6232,7 @@ struct WorldPlanStats {
     last_l2_fast: f32,
     last_l2_min: f32,
     last_veto: bool,
+    last_deadly_veto: bool,
 }
 
 impl PureHcom1ClusterBrain {
@@ -6736,6 +6748,7 @@ impl PureHcom1ClusterBrain {
         stats.last_l2_fast = fast_l2_min;
         stats.last_l2_min = if min_all_l2.is_finite() { min_all_l2 } else { 0.0 };
         stats.last_veto = do_override;
+        stats.last_deadly_veto = do_override && (fast_deadly || p_fast[0] > out_p[0] + 0.06 || p_fast[1] > out_p[1] + 0.08);
         if out_mv == mv_fast && out_sk == sk_fast {
             stats.agree += 1;
         } else if fast_deadly || p_fast[0] > out_p[0] + 0.06 || p_fast[1] > out_p[1] + 0.08 {
@@ -8844,8 +8857,9 @@ fn run_auto_counterfactual_replay(
             ("f2_h2",  &cps.f2,    2, 17, 0.96,  0.01, 0.55,  900),
             ("f3_h1",  &cps.f3,      3,  7, 1.00,  0.00, 0.40,  900),
             ("f3_h2",  &cps.f3,      3, 19, 1.04, -0.01, 0.55,  900),
-            ("f4_h1",  &cps.f4_left, 4, 13, 1.00,  0.00, 0.40,  900),
-            ("f4_h2",  &cps.f4_left, 4, 29, 0.96,  0.01, 0.55,  900),
+            ("f4_h1",  &cps.f4_left, 4,  0, 1.00,  0.00, 0.35,  900),
+            ("f4_h2",  &cps.f4_left, 4, 13, 0.96,  0.01, 0.50,  900),
+            ("f4_h3",  &cps.f4_left, 4, 29, 1.04, -0.01, 0.55,  900),
             ("bs_h1",  &cps.boss,    4,  9, 1.00,  0.00, 0.45,  800),
             ("bs_h2",  &cps.boss,    4, 21, 1.04, -0.01, 0.55,  800),
         ]
@@ -10016,9 +10030,19 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
                     let im_p: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(256, 240, pre.1.clone()).unwrap();
                     let _ = im_p.save(out_dir.join(format!("s1_{}_life{}_pre8_st{}.png", tag, life_drop_idx, pre.0)));
                 }
+                const MV_S: [&str; 9] = ["0", "U", "D", "L", "R", "UL", "UR", "DL", "DR"];
+                const SK_S: [&str; 7] = ["", "B", "A", "K", "JK", "HK", "UP"];
+                let tr: Vec<String> = audit_ring.iter().skip(audit_ring.len().saturating_sub(12))
+                    .map(|&(_, _, mf, sf, mo, so, pl, ml, _, _, _, _, vt)| {
+                        if vt {
+                            format!("{}{}->{}{}({:.2}/{:.2})!", MV_S[mf], SK_S[sf], MV_S[mo], SK_S[so], pl, ml)
+                        } else {
+                            format!("{}{}({:.2}/{:.2})", MV_S[mf], SK_S[sf], pl, ml)
+                        }
+                    }).collect();
                 life_logs.push(format!(
-                    "  [LIFE-AUDIT {:<8} #{} X{}->X{} @st={:4}] last16: max_pLife={:.2} (max_gap={:+.2}) max_l2={:.2} (gap={:+.2}) | max_pHP={:.2} (gap={:+.2}) | vetos={}/{}",
-                    tag, life_drop_idx, prev_lives_ro, cur_lives_ro, step, mx_pl, mx_dl, mx_l2, mx_dl2, mx_ph, mx_dh, vetos, audit_ring.len()
+                    "  [LIFE-AUDIT {:<8} #{} X{}->X{} @st={:4}] last16: max_pLife={:.2} (max_gap={:+.2}) max_l2={:.2} (gap={:+.2}) | max_pHP={:.2} (gap={:+.2}) | vetos={}/{}\n    trace12: {}",
+                    tag, life_drop_idx, prev_lives_ro, cur_lives_ro, step, mx_pl, mx_dl, mx_l2, mx_dl2, mx_ph, mx_dh, vetos, audit_ring.len(), tr.join(" ")
                 ));
             }
             prev_lives_ro = cur_lives_ro;
@@ -10047,8 +10071,8 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
                 wp_stats.plan_ms / wt)
         } else { String::new() };
         let line = format!(
-            "[STAGE1-FULL {:<9}] clauses={:4} ({:5.1}s) | end={:<13} | rooms={:2} MAJOR_FLOORS={:2} atks={:3} ltm_n={:3} | 簇=[{:.0}%/{:.0}%/{:.0}%/{:.0}%] 聚焦(静={:.2}x 动={:.2}x){}",
-            tag, ran, (ran as f64) * 0.2, end_reason, seen_rooms.len(), major_floors, atks, ltm_mem.nodes.len(),
+            "[STAGE1-FULL {:<9}] clauses={:4} ({:5.1}s) | end={:<13} | lives_left=X{} | rooms={:2} MAJOR_FLOORS={:2} atks={:3} ltm_n={:3} | 簇=[{:.0}%/{:.0}%/{:.0}%/{:.0}%] 聚焦(静={:.2}x 动={:.2}x){}",
+            tag, ran, (ran as f64) * 0.2, end_reason, prev_lives_ro.saturating_sub(1), seen_rooms.len(), major_floors, atks, ltm_mem.nodes.len(),
             100.0 * cl_sum[0] / dn, 100.0 * cl_sum[1] / dn, 100.0 * cl_sum[2] / dn, 100.0 * cl_sum[3] / dn, sta_f, dyn_f, wp_str
         );
         let full_line = if life_logs.is_empty() { line } else { format!("{}\n{}", line, life_logs.join("\n")) };
@@ -10060,6 +10084,251 @@ fn run_eval_stage1_clear(rom_p: &Path, qarec_p: &Path, hseq_p: &Path, hbrn3_p: &
         println!("{}", line);
     }
     println!("[STAGE1-CLEAR SUMMARY] perturbation_resistant_clears={}/3", clears);
+    Ok(())
+}
+
+/// Multi-Weight Survival-First Tournament Arena (`--record-multiweight-arena`):
+/// Runs multiple competing `0-BIT PASS` brains side-by-side across full Stage-1 (3 seeds) + 2F/3F/4F_left/Boss,
+/// ranks them purely by Survival-First Natural Selection (`STAGE2_CLEAR! >> ZERO LIFE LOSS >> SPARE LIVES >> SCORE`),
+/// saves side-by-side leaderboard + winner PNGs, and exports ONLY verified ZERO-LIFE-LOSS winning steps (`rew=1.0`,
+/// masking out 24 clauses prior to any life drop with `rew=0.0`) into `HRLD3004` for 「殊途同归」 self-distillation!
+fn run_multiweight_arena(
+    rom_p: &Path,
+    qarec_p: &Path,
+    hseq_p: &Path,
+    out_bin: &Path,
+    diag_dir: &Path,
+    brain_paths: &[PathBuf],
+) -> Result<()> {
+    let t0 = Instant::now();
+    let hippo = HcwClause30Dual::load(hseq_p)?;
+    let rom_bytes = std::fs::read(rom_p)?;
+    let cps = build_all_cps(&rom_bytes, qarec_p)?;
+    std::fs::create_dir_all(diag_dir)?;
+
+    let mut brains: Vec<(String, PureHcom1ClusterBrain)> = Vec::new();
+    for bp in brain_paths {
+        let name = bp.file_stem().and_then(|s| s.to_str()).unwrap_or("brain").to_string();
+        brains.push((name, PureHcom1ClusterBrain::load(bp)?));
+    }
+
+    #[derive(Clone)]
+    struct ArenaRec {
+        rel_slots: [[f32; D]; 8], z_static: [f32; SEM_DIM], z_dyn: [f32; SEM_DIM], q_in: [f32; D], prev_a16: [f32; 16], ltm32: [f32; 32], ev5: [f32; 5],
+        mv: u8, sk: u8, done: u8, zone: u8, old_lp: f32, rew: f32, vloss: f32, stall: f32, ep_id: u32, step_id: u32,
+    }
+    struct ArenaRun {
+        sc_idx: usize, sc_name: String, br_idx: usize, br_name: String,
+        s2_clear: bool, game_over: bool, lives_lost: usize, lives_left: u8,
+        zero_loss_len: usize, score_ticks: usize, clauses: usize,
+        end_rgba: Vec<u8>, recs: Vec<ArenaRec>,
+    }
+
+    let scenarios: Vec<(&str, &[u8], u8, usize, usize, f32, f32)> = vec![
+        ("start_j0",  &cps.start,   0, 4200,  0, 1.00,  0.00),
+        ("start_j11", &cps.start,   0, 4200, 11, 0.94,  0.02),
+        ("start_j23", &cps.start,   0, 4200, 23, 1.06, -0.02),
+        ("z_2f",      &cps.f2,      2, 1000,  5, 1.00,  0.00),
+        ("z_3f",      &cps.f3,      3, 1000,  7, 1.00,  0.00),
+        ("z_4f_left", &cps.f4_left, 4, 1000,  9, 1.00,  0.00),
+        ("z_boss",    &cps.boss,    4,  800,  3, 1.00,  0.00),
+    ];
+
+    let jobs: Vec<(usize, usize)> = (0..scenarios.len())
+        .flat_map(|si| (0..brains.len()).map(move |bi| (si, bi)))
+        .collect();
+    println!("[MW-ARENA] Launching {} parallel runs ({} brains x {} scenarios)...", jobs.len(), brains.len(), scenarios.len());
+
+    let runs: Vec<ArenaRun> = jobs.into_par_iter().map(|(si, bi)| {
+        let (sc_name, snap, zone, max_c, jit, gain, bias) = scenarios[si];
+        let (br_name, brain) = &brains[bi];
+        let mut deck = new_deck(&rom_bytes).expect("deck");
+        let _ = deck.load_state(&mut Cursor::new(snap));
+        for _ in 0..=jit { apply_mask(&mut deck, 0); let _ = deck.clock_frame(); }
+
+        let apply_p = |mut fr: Vec<f32>| -> Vec<f32> {
+            if (gain - 1.0).abs() > 1e-4 || bias.abs() > 1e-4 {
+                for v in &mut fr { *v = (*v * gain + bias).clamp(0.0, 1.0); }
+            }
+            fr
+        };
+        let mut cur_frames: Vec<Vec<f32>> = Vec::with_capacity(6);
+        for _ in 0..6 {
+            cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+            apply_mask(&mut deck, 0); let _ = deck.clock_frame();
+            apply_mask(&mut deck, 0); let _ = deck.clock_frame();
+        }
+        let mut q_chain = [0.0f32; D];
+        let zero_txt = [0.0f32; SEM_DIM];
+        let ltm32 = [0.0f32; 32];
+        let mut prev_exec: Option<(usize, usize)> = None;
+        let mut rep_trk = CrossClauseRepTracker::new();
+        let mut pending_masks: Vec<u8> = Vec::new();
+        let mut kv_cache = RelationalKvCache::new();
+        let mut prev_kv_info: Option<(usize, [f32; D], usize, usize, [f32; 5])> = None;
+        let mut wp_stats = WorldPlanStats::default();
+        let mut prev_hud = capture_hud_pixels(deck.frame_buffer());
+        let mut prev_lives_ro = deck.wram()[0x0432];
+        let mut lives_lost = 0usize;
+        let mut first_loss_step: Option<usize> = None;
+        let mut score_ticks = 0usize;
+        let mut no_hud = 0usize;
+        let mut s2_clear = false;
+        let mut game_over = false;
+        let mut recs: Vec<ArenaRec> = Vec::with_capacity(max_c);
+        let ep_id = ((si as u32) << 8) | (bi as u32);
+        let mut death_steps: Vec<usize> = Vec::new();
+
+        for step in 0..max_c {
+            let ho = hippo.forward_clause6(&cur_frames);
+            let xa_cur = brain.goal_encode(&ho.rel_slots);
+            let xd_cur = brain.dyn_encode(&ho.z_dyn);
+            let fb_pre = deck.frame_buffer();
+            let cur_hud_pre = capture_hud_pixels(fb_pre);
+            let mut sc_chg = false; let mut hp_drop = 0.0f32; let mut lv_drop = false;
+            if step > 0 {
+                sc_chg = hud_p1_visible(fb_pre) && hud_box_changed_px(&prev_hud.score_rgb, &cur_hud_pre.score_rgb) >= 6;
+                hp_drop = if hud_p1_visible(fb_pre) && prev_hud.hp_lit_px > cur_hud_pre.hp_lit_px + 14 {
+                    ((prev_hud.hp_lit_px - cur_hud_pre.hp_lit_px) as f32 / 24.0).clamp(0.5, 4.0)
+                } else { 0.0 };
+                lv_drop = hud_p1_visible(fb_pre) && hud_box_changed_px(&prev_hud.lives_rgb, &cur_hud_pre.lives_rgb) >= 5 && cur_hud_pre.hp_lit_px >= prev_hud.hp_lit_px;
+                if sc_chg { score_ticks += 1; }
+            }
+            prev_hud = cur_hud_pre;
+
+            if let Some((p_st, p_xa, p_mv, p_sk, mut p_ev5)) = prev_kv_info.take() {
+                p_ev5[0] = if sc_chg { 1.0 } else { 0.0 };
+                p_ev5[2] = (hp_drop / 4.0).clamp(0.0, 1.0);
+                p_ev5[3] = if lv_drop { 1.0 } else { 0.0 };
+                if let Some(last_r) = recs.last_mut() { last_r.ev5 = p_ev5; }
+                kv_cache.push_with_xd(p_st, &p_xa, &xa_cur, &xd_cur, p_mv, p_sk, &[0.0f32; 5], brain);
+            } else {
+                kv_cache.seed_xd(&xd_cur);
+            }
+
+            let prev_a16 = rep_trk.step_and_get_pure_eye(&ho.rel_slots, prev_exec);
+            let bo = brain.step_clause_ltm_kv(&ho.rel_slots, &ho.z_static, &ho.z_dyn, &prev_a16, &zero_txt, &q_chain, &ltm32, &kv_cache, step);
+            kv_cache.set_cluster_w(&bo.cluster_w);
+            let q_in = q_chain;
+            q_chain = bo.q_next;
+
+            let (mv_i, sk_i) = brain.plan_optimal_action(&bo, 0.65, &mut wp_stats);
+            recs.push(ArenaRec {
+                rel_slots: ho.rel_slots, z_static: ho.z_static, z_dyn: ho.z_dyn, q_in, prev_a16, ltm32,
+                ev5: [0.0; 5], mv: mv_i as u8, sk: sk_i as u8, done: 0, zone, old_lp: 0.0,
+                rew: 1.0, vloss: 0.0, stall: 0.0, ep_id, step_id: step as u32,
+            });
+
+            if pending_masks.len() < 12 {
+                let mut seq = build_action_seq_97_var(mv_i, sk_i, 12);
+                let pad_to = ((seq.len() + 11) / 12) * 12;
+                while seq.len() < pad_to { seq.push(MV9_MASKS[mv_i]); }
+                pending_masks = seq;
+                prev_exec = Some((mv_i, sk_i));
+            }
+            let chunk12: Vec<u8> = pending_masks.drain(0..12).collect();
+            cur_frames.clear();
+            for slot in 0..6 {
+                cur_frames.push(apply_p(downsample_rgba_256x240_to_chw_128x120(deck.frame_buffer())));
+                let f0 = slot * 2;
+                for sub in 0..2 { apply_mask(&mut deck, chunk12[f0 + sub]); let _ = deck.clock_frame(); }
+            }
+            prev_kv_info = Some((step, xa_cur, mv_i, sk_i, [0.0; 5]));
+
+            let cur_lives_ro = deck.wram()[0x0432];
+            if step > 10 && cur_lives_ro < prev_lives_ro {
+                lives_lost += 1;
+                death_steps.push(step);
+                if first_loss_step.is_none() { first_loss_step = Some(step); }
+            }
+            prev_lives_ro = cur_lives_ro;
+
+            let fb_now = deck.frame_buffer();
+            if is_stage2_green_skyline(fb_now) { s2_clear = true; break; }
+            if !hud_p1_visible(fb_now) { no_hud += 1; } else { no_hud = 0; }
+            if step > 25 && no_hud >= 55 { game_over = true; break; }
+        }
+        if let Some(last_r) = recs.last_mut() { last_r.done = 1; }
+        // Mask out 28 clauses before every life drop + 8 clauses after so ONLY 100% ZERO-LIFE-LOSS steps carry rew=1.0!
+        for &ds in &death_steps {
+            let a = ds.saturating_sub(28);
+            let b = (ds + 8).min(recs.len());
+            for k in a..b { recs[k].rew = 0.0; }
+        }
+        if game_over && !s2_clear {
+            let a = recs.len().saturating_sub(40);
+            for k in a..recs.len() { recs[k].rew = 0.0; }
+        }
+        let clauses = recs.len();
+        let zero_loss_len = first_loss_step.unwrap_or(clauses);
+        ArenaRun {
+            sc_idx: si, sc_name: sc_name.to_string(), br_idx: bi, br_name: br_name.clone(),
+            s2_clear, game_over, lives_lost, lives_left: prev_lives_ro.saturating_sub(1),
+            zero_loss_len, score_ticks, clauses, end_rgba: deck.frame_buffer().to_vec(), recs,
+        }
+    }).collect();
+
+    // Rank & harvest ZERO-LIFE-LOSS golden winning trajectories per scenario (殊途同归!)
+    let mut kept_episodes: Vec<&ArenaRun> = Vec::new();
+    for si in 0..scenarios.len() {
+        let mut s_runs: Vec<&ArenaRun> = runs.iter().filter(|r| r.sc_idx == si).collect();
+        let rank_key = |r: &&ArenaRun| -> f32 {
+            (if r.s2_clear { 1000.0 } else { 0.0 })
+                + (if r.lives_lost == 0 && !r.game_over { 300.0 } else { 0.0 })
+                - 60.0 * (r.lives_lost as f32)
+                + (if r.game_over { -120.0 } else { 0.0 })
+                + 0.05 * (r.zero_loss_len as f32)
+                + 0.4 * (r.score_ticks as f32)
+        };
+        s_runs.sort_by(|a, b| rank_key(b).partial_cmp(&rank_key(a)).unwrap_or(std::cmp::Ordering::Equal));
+        println!("\n=== [ARENA LEADERBOARD: {}] ===", scenarios[si].0);
+        for (rk, r) in s_runs.iter().enumerate() {
+            println!("  #{} {:<26} | S2={} GO={} | lost={} left=X{} | zero_loss={:4} | sc={:3} | clauses={:4}",
+                rk + 1, r.br_name, r.s2_clear as u8, r.game_over as u8, r.lives_lost, r.lives_left, r.zero_loss_len, r.score_ticks, r.clauses);
+        }
+        if let Some(w) = s_runs.first() {
+            if let Some(im) = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 240, w.end_rgba.clone()) {
+                let _ = im.save(diag_dir.join(format!("arena_{}_winner_{}.png", w.sc_name, w.br_name)));
+            }
+        }
+        // Keep ALL Stage-2 Clear winners + Top-2 zero-life-loss / lowest-loss survivors per scenario!
+        let mut kept_here = 0usize;
+        for r in s_runs {
+            let qualified = r.s2_clear || (kept_here < 2 && (r.lives_lost == 0 || r.zero_loss_len >= 1600 || (!r.game_over && r.lives_lost <= 1)));
+            if qualified {
+                kept_episodes.push(r);
+                kept_here += 1;
+            }
+        }
+    }
+
+    let total_steps: usize = kept_episodes.iter().map(|r| r.recs.len()).sum();
+    let golden_steps: usize = kept_episodes.iter().flat_map(|r| r.recs.iter()).filter(|x| x.rew > 0.5).count();
+    if let Some(p) = out_bin.parent() { std::fs::create_dir_all(p)?; }
+    let mut buf = Vec::with_capacity(12 + total_steps * 3568);
+    buf.extend_from_slice(b"HRLD3004");
+    buf.extend_from_slice(&(total_steps as u32).to_le_bytes());
+    for (ei, ep) in kept_episodes.iter().enumerate() {
+        for r in &ep.recs {
+            for s in 0..8 { for &v in &r.rel_slots[s] { buf.extend_from_slice(&v.to_le_bytes()); } }
+            for &v in &r.z_static { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.z_dyn { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.q_in { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.prev_a16 { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.ltm32 { buf.extend_from_slice(&v.to_le_bytes()); }
+            for &v in &r.ev5 { buf.extend_from_slice(&v.to_le_bytes()); }
+            buf.push(r.mv); buf.push(r.sk); buf.push(r.done); buf.push(r.zone);
+            buf.extend_from_slice(&r.old_lp.to_le_bytes());
+            buf.extend_from_slice(&r.rew.to_le_bytes());
+            buf.extend_from_slice(&r.vloss.to_le_bytes());
+            buf.extend_from_slice(&r.stall.to_le_bytes());
+            buf.extend_from_slice(&(ei as u32).to_le_bytes());
+            buf.extend_from_slice(&r.step_id.to_le_bytes());
+        }
+    }
+    std::fs::write(out_bin, &buf)?;
+    println!("\n[MW-ARENA] Exported {} ({} winning episodes, {} total steps, {} ZERO-LIFE-LOSS golden steps, {:.1} MB, {:.1}s CPU)",
+        out_bin.display(), kept_episodes.len(), total_steps, golden_steps, buf.len() as f64 / (1024.0 * 1024.0), t0.elapsed().as_secs_f64());
     Ok(())
 }
 
