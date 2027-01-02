@@ -61,6 +61,7 @@ def extract_paired_nav_features(
     teacher: PureHCOM1ClusterBrain,
     device: torch.device,
     tag: str = "TRAJ",
+    exclude_camping: bool = False,
 ):
     """Extract exact frozen HBRN0015 student pre-expert inputs + HBRN0014 v6 teacher logits on identical spans."""
     student.eval()
@@ -185,9 +186,15 @@ def extract_paired_nav_features(
             sit_sp = torch.cat([x_think, x_act, ctx_raw, gx_a], dim=-1)
             return feat.cpu(), w_cl.cpu(), vsub_out.cpu(), hm.cpu(), hs.cpu(), sit_sp.cpu(), gx_gap.cpu(), mv9.cpu(), sk7.cpu()
 
+        kept_spans = 0
         for a, b in spans:
             if b - a < 2:
                 continue
+            if exclude_camping and ((b - a) >= 4150 or (b - a) == 1000 or (b - a) == 800):
+                # Skip MAX_CLAUSES camping spans (4200 / 1000 / 800) so only genuine S2=1 clears & active wins teach the fast brain!
+                if (b - a) >= 4150 or ((b - a) == 1000 and float(d["rew"][a:b].mean()) > 0.99):
+                    continue
+            kept_spans += 1
             s_feat, s_wcl, s_vsub, s_hm, s_hs, s_sit, s_gap, s_mv9, s_sk7 = run_brain_span(
                 student, tok_s, xa_s, gb_s_all, ggap_s_all, w_hm_s, w_hs_s, True, a, b
             )
@@ -199,9 +206,9 @@ def extract_paired_nav_features(
             buf_tmv.append(t_mv9); buf_tsk.append(t_sk7); buf_smv.append(s_mv9); buf_ssk.append(s_sk7)
             buf_mv_gt.append(d["mv"][a:b].long()); buf_sk_gt.append(d["sk"][a:b].long()); buf_rew.append(d["rew"][a:b].float())
 
-        mv_agree = float((torch.cat(buf_smv[-len(spans):], dim=0).argmax(-1) == torch.cat(buf_tmv[-len(spans):], dim=0).argmax(-1)).float().mean().item()) * 100.0
-        sk_agree = float((torch.cat(buf_ssk[-len(spans):], dim=0).argmax(-1) == torch.cat(buf_tsk[-len(spans):], dim=0).argmax(-1)).float().mean().item()) * 100.0
-        print(f"  [LOAD {tag}] {p.name}: N={N} spans={len(spans)} | PRE-ALIGN v15-vs-v6 agree: mv={mv_agree:.1f}% sk={sk_agree:.1f}%", flush=True)
+        mv_agree = float((torch.cat(buf_smv[-kept_spans:], dim=0).argmax(-1) == torch.cat(buf_tmv[-kept_spans:], dim=0).argmax(-1)).float().mean().item()) * 100.0
+        sk_agree = float((torch.cat(buf_ssk[-kept_spans:], dim=0).argmax(-1) == torch.cat(buf_tsk[-kept_spans:], dim=0).argmax(-1)).float().mean().item()) * 100.0
+        print(f"  [LOAD {tag}] {p.name}: N={N} spans={kept_spans}/{len(spans)} | PRE-ALIGN v15-vs-v6 agree: mv={mv_agree:.1f}% sk={sk_agree:.1f}%", flush=True)
 
     return {
         "feat": torch.cat(buf_feat, dim=0), "wcl": torch.cat(buf_wcl, dim=0), "vsub": torch.cat(buf_vsub, dim=0),
@@ -236,6 +243,7 @@ def main():
     ap.add_argument("--lr", type=float, default=8.0e-4)
     ap.add_argument("--gold-w", type=float, default=0.35)
     ap.add_argument("--veto-w", type=float, default=0.80)
+    ap.add_argument("--exclude-camping", action="store_true")
     ap.add_argument("--gpu", type=int, default=1)
     ap.add_argument("--seed", type=int, default=20270108)
     args = ap.parse_args()
@@ -259,7 +267,7 @@ def main():
 
     t0 = time.time()
     ds_tr = extract_paired_nav_features(args.traj, student, teacher, device, tag="TRAJ")
-    ds_gd = extract_paired_nav_features(args.golden_pack, student, teacher, device, tag="GOLD")
+    ds_gd = extract_paired_nav_features(args.golden_pack, student, teacher, device, tag="GOLD", exclude_camping=args.exclude_camping)
     ds_bl = extract_paired_nav_features(args.blind_traj, student, teacher, device, tag="BLIND")
     print(f"  [ALIGN FEATURES READY in {time.time()-t0:.1f}s]", flush=True)
 

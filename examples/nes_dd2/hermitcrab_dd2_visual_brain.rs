@@ -6846,11 +6846,24 @@ impl PureHcom1ClusterBrain {
         let mut best_sk = sk_fast;
         let mut best_p = p_fast;
         let mut best_u = f32::NEG_INFINITY;
+        let mut safe_mv = mv_fast;
+        let mut safe_sk = sk_fast;
+        let mut safe_p = p_fast;
+        let mut safe_u = f32::NEG_INFINITY;
 
         if self.has_world_dh {
             let mut top_idx: Vec<usize> = (0..scored.len().min(5)).collect();
             if let Some(fi) = scored.iter().position(|x| x.0 == mv_fast && x.1 == sk_fast) {
                 if !top_idx.contains(&fi) { top_idx.push(fi); }
+            }
+            // For HBRN0015, also guarantee the top-2 lowest-pLife candidates enter 2-step survival lookahead
+            // so emergency lethal vetoes never get drowned out by +6.2 greed bonuses (score_hit/goal_prog/breakthrough)!
+            if is_v15 {
+                let mut by_life: Vec<usize> = (0..scored.len()).collect();
+                by_life.sort_by(|&a, &b| scored[a].2[0].partial_cmp(&scored[b].2[0]).unwrap_or(std::cmp::Ordering::Equal));
+                for &li in by_life.iter().take(3) {
+                    if !top_idx.contains(&li) { top_idx.push(li); }
+                }
             }
             let mut s2_vals: Vec<(usize, f32, f32, f32, f32)> = Vec::with_capacity(top_idx.len());
             for &idx in &top_idx {
@@ -6874,6 +6887,12 @@ impl PureHcom1ClusterBrain {
                 if mv == mv_fast && sk == sk_fast { u_fast = u_tot; }
                 if u_tot > best_u {
                     best_u = u_tot; best_mv = mv; best_sk = sk; best_p = p;
+                }
+                if is_v15 {
+                    let u_s = -16.0 * p[0] - 8.0 * l2m - 4.0 * l2c - 4.0 * p[1] - 1.5 * p[3] - 0.5 * p[2] + 0.3 * p[5];
+                    if u_s > safe_u {
+                        safe_u = u_s; safe_mv = mv; safe_sk = sk; safe_p = p;
+                    }
                 }
             }
             let _ = hs_fast;
@@ -6910,8 +6929,14 @@ impl PureHcom1ClusterBrain {
         let fast_futile = p_fast[6] >= 0.62 && (best_p[6] + 0.14 < p_fast[6]);
         let override_margin = if eff_prior <= 1e-4 { 0.0 } else if self.has_world_dh { 3.2 * eff_prior } else { 0.85 * eff_prior };
         let do_override = fast_deadly || fast_hurt || fast_futile || (best_u > u_fast + override_margin);
+        let high_lethal_emg = is_v15 && self.has_world_dh && (
+            (p_fast[0] >= 0.38 && p_fast[0] > min_life + 0.18)
+            || (fast_l2_min >= 0.40 && fast_l2_min > min_all_l2 + 0.18)
+        );
 
-        let (out_mv, out_sk, out_p) = if do_override {
+        let (out_mv, out_sk, out_p) = if high_lethal_emg {
+            (safe_mv, safe_sk, safe_p)
+        } else if do_override {
             (best_mv, best_sk, best_p)
         } else {
             (mv_fast, sk_fast, p_fast)
